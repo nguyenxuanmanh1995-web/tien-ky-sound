@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Radio, Plus, Phone, BookOpen, UserX, MessageSquare, Volume2, Trash2 } from 'lucide-react';
-import type { OffTrackItem, OffTrackStatus, OffTrackType } from '../types';
+import type { OffTrackItem, OffTrackStatus, OffTrackType, ScriptProject } from '../types';
 
 interface OffTrackTabProps {
   offTracks: OffTrackItem[];
+  projects: ScriptProject[];
   activeProjectId: string | null;
   onAddOffTrack: (item: OffTrackItem) => void;
   onUpdateStatus: (id: string, status: OffTrackStatus) => void;
@@ -40,6 +41,7 @@ const TYPE_META: Record<OffTrackType, { label: string; color: string; icon: Reac
 
 export const OffTrackTab: React.FC<OffTrackTabProps> = ({
   offTracks,
+  projects,
   activeProjectId,
   onAddOffTrack,
   onUpdateStatus,
@@ -47,6 +49,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OffTrackStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | OffTrackType>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
 
   const [sceneNumber, setSceneNumber] = useState('');
@@ -55,13 +58,22 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
   const [lineOrDescription, setLineOrDescription] = useState('');
   const [note, setNote] = useState('');
 
+  const getProjectLabel = (projectId: string) => {
+    const found = projects.find((p) => p.id === projectId);
+    if (!found) return 'Chưa rõ tập';
+    return found.episodeName?.trim() || found.title;
+  };
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sceneNumber.trim() || !lineOrDescription.trim()) return;
 
+    const targetProjectId =
+      projectFilter !== 'all' ? projectFilter : activeProjectId || 'general';
+
     onAddOffTrack({
       id: `off_manual_${Date.now()}`,
-      projectId: activeProjectId || 'general',
+      projectId: targetProjectId,
       sceneNumber: sceneNumber.trim(),
       character: character.trim() || 'Nhân vật',
       type,
@@ -79,15 +91,21 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
     setShowForm(false);
   };
 
-  const filtered = offTracks.filter((item) => {
+  // Lọc theo tập trước để các con số Chưa thu / Đã thu / Thu sau khớp đúng tập đang xem
+  const projectScoped =
+    projectFilter === 'all'
+      ? offTracks
+      : offTracks.filter((item) => item.projectId === projectFilter);
+
+  const filtered = projectScoped.filter((item) => {
     if (statusFilter !== 'all' && item.status !== statusFilter) return false;
     if (typeFilter !== 'all' && item.type !== typeFilter) return false;
     return true;
   });
 
-  const pendingCount = offTracks.filter((i) => i.status === 'pending').length;
-  const recordedCount = offTracks.filter((i) => i.status === 'recorded_on_set').length;
-  const laterCount = offTracks.filter((i) => i.status === 'record_later').length;
+  const pendingCount = projectScoped.filter((i) => i.status === 'pending').length;
+  const recordedCount = projectScoped.filter((i) => i.status === 'recorded_on_set').length;
+  const laterCount = projectScoped.filter((i) => i.status === 'record_later').length;
 
   return (
     <div className="space-y-4 pb-24">
@@ -158,7 +176,10 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
           onSubmit={handleCreate}
           className="rounded-2xl bg-slate-900 border border-amber-500/50 p-4 space-y-3"
         >
-          <h3 className="text-sm font-semibold text-amber-300">Thêm ghi chú Đoạn Off mới</h3>
+          <h3 className="text-sm font-semibold text-amber-300">
+            Thêm ghi chú Đoạn Off mới
+            {projectFilter !== 'all' ? ` (${getProjectLabel(projectFilter)})` : ''}
+          </h3>
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
@@ -224,6 +245,39 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
         </form>
       )}
 
+      {/* Episode / Project Filter Chips */}
+      {projects.length > 0 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          <button
+            onClick={() => setProjectFilter('all')}
+            className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium border ${
+              projectFilter === 'all'
+                ? 'bg-sky-500/20 text-sky-300 border-sky-500'
+                : 'bg-slate-900 text-slate-400 border-slate-800'
+            }`}
+          >
+            Tất cả tập ({offTracks.length})
+          </button>
+          {projects.map((p) => {
+            const count = offTracks.filter((i) => i.projectId === p.id).length;
+            const label = p.episodeName?.trim() || p.title;
+            return (
+              <button
+                key={p.id}
+                onClick={() => setProjectFilter(p.id)}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium border ${
+                  projectFilter === p.id
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-500'
+                    : 'bg-slate-900 text-slate-400 border-slate-800'
+                }`}
+              >
+                {label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Type Filter Chips */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         <button
@@ -256,6 +310,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
         <div className="space-y-2.5">
           {filtered.map((item) => {
             const meta = TYPE_META[item.type] || TYPE_META.OFF_SCREEN;
+            const epLabel = getProjectLabel(item.projectId);
             return (
               <div
                 key={item.id}
@@ -263,6 +318,9 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold text-[11px]">
+                      {epLabel}
+                    </span>
                     <span className="px-2 py-0.5 rounded-md bg-slate-800 text-amber-300 font-bold text-xs">
                       PĐ {item.sceneNumber}
                     </span>
@@ -312,7 +370,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
                     onClick={() => onUpdateStatus(item.id, 'recorded_on_set')}
                     className={`rounded-lg py-1.5 text-[11px] font-medium border transition ${
                       item.status === 'recorded_on_set'
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-500 font-semibold'
+                        ? 'bg-emerald-500 text-emerald-950 border-emerald-500 font-semibold'
                         : 'bg-slate-950 text-slate-400 border-slate-800'
                     }`}
                   >
