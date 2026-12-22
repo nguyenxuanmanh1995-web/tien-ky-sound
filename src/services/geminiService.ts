@@ -167,7 +167,8 @@ Hãy đọc toàn bộ kịch bản dưới đây (các dòng bối cảnh đã 
   - estimatedMics: Số lượng mic tối thiểu cần dùng (đếm đúng số nhân vật có thoại trong cảnh, tối thiểu 1 nếu có thoại).
   - micNotes: Gợi ý bố trí mic (VD: "Cần 6 mic cài + 1 boom", "Vượt ngưỡng ${highMicThreshold} mic của đoàn!").
   - soundWarnings: Mảng các cảnh báo âm thanh tiền kỳ cụ thể:
-    - Cảnh MƯA có thoại trực tiếp (nguy cơ ướt mic cài / tiếng mưa át thoại).
+    - Nếu là cảnh MƯA nhưng KHÔNG có thoại trực tiếp: ghi rõ "Cảnh MƯA đơn thuần (không có thoại trực tiếp — lưu ý bọc chống nước cho boom/thiết bị nếu thu tiếng môi trường)."
+    - Nếu là cảnh MƯA và diễn viên CÓ thoại trực tiếp: ghi rõ "Cảnh MƯA có thoại trực tiếp (nguy cơ ướt mic cài / tiếng mưa át thoại)."
     - Cảnh diễn viên KHÔNG MẶC ÁO / trang phục hở không có điểm cài mic.
     - Cảnh ĐỔ NƯỚC / TẠT NƯỚC / TÉ NƯỚC vào người diễn viên (nguy cơ hỏng bộ phát).
     - Cảnh ngoại ồn ào, đông quần chúng, nhạc nền lớn (như karaoke), hành động va chạm mạnh (tát, đập vỡ chai bia -> lưu ý limiter chống clipping).
