@@ -81,7 +81,7 @@ async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<str
   const specialSceneRegex =
     /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
   const ignoreLineRegex =
-    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
+    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
 
   const isMostlyUppercase = (text: string): boolean => {
     const letters = text.replace(/[^a-zA-ZÀ-ỹ]/g, '');
@@ -204,7 +204,7 @@ function autoNumberScenes(text: string): string {
   const specialSceneRegex =
     /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
   const ignoreLineRegex =
-    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
+    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
 
   const result = lines.map((line) => {
     const trimmed = line.trim();
