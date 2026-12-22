@@ -199,6 +199,7 @@ export function App() {
         {activeTab === 'off' && (
           <OffTrackTab
             offTracks={state.offTracks}
+            projects={state.projects}
             activeProjectId={state.activeProjectId}
             onAddOffTrack={handleAddOffTrack}
             onUpdateStatus={handleUpdateOffStatus}
