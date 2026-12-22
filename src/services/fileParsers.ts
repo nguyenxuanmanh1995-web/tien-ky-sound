@@ -15,8 +15,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 
   if (name.endsWith('.docx')) {
     const arrayBuffer = await file.arrayBuffer();
-    const text = await extractDocxPreservingNumbers(arrayBuffer);
-    return { text: autoNumberScenes(normalizeWhitespace(text)) };
+    const result = await mammoth.extractRawText({ arrayBuffer });
+    return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
   }
 
   if (name.endsWith('.doc')) {
@@ -24,8 +24,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
     // Check if it's actually a .docx zip renamed to .doc
     const header = new Uint8Array(arrayBuffer.slice(0, 4));
     if (header[0] === 0x50 && header[1] === 0x4b) {
-      const text = await extractDocxPreservingNumbers(arrayBuffer);
-      return { text: autoNumberScenes(normalizeWhitespace(text)) };
+      const result = await mammoth.extractRawText({ arrayBuffer });
+      return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
     }
 
     const extracted = extractTextFromLegacyDoc(arrayBuffer);
@@ -42,90 +42,6 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
   }
 
   throw new Error('Định dạng kịch bản chưa hỗ trợ. Vui lòng chọn file .doc, .docx hoặc .txt.');
-}
-
-/**
- * Uses mammoth.convertToHtml instead of extractRawText so Word auto-numbered
- * headings/lists (<ol><li>) preserve their exact scene numbers (1., 2., 3., ...).
- */
-async function extractDocxPreservingNumbers(arrayBuffer: ArrayBuffer): Promise<string> {
-  const result = await mammoth.convertToHtml({ arrayBuffer });
-  const html = result.value;
-
-  if (typeof DOMParser === 'undefined') {
-    const fallback = await mammoth.extractRawText({ arrayBuffer });
-    return fallback.value;
-  }
-
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const lines: string[] = [];
-
-  const processNode = (node: Node, listPrefix?: string) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      const t = (node.textContent || '').trim();
-      if (t) lines.push(listPrefix ? `${listPrefix} ${t}` : t);
-      return;
-    }
-
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
-    const el = node as HTMLElement;
-    const tag = el.tagName;
-
-    if (tag === 'OL') {
-      let idx = 1;
-      el.childNodes.forEach((child) => {
-        if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName === 'LI') {
-          const liEl = child as HTMLElement;
-          const ownText = getDirectTextExcludingNestedLists(liEl);
-          if (ownText) {
-            lines.push(`${idx}. ${ownText}`);
-          }
-          // Process nested lists (e.g. a., b., c. under a scene heading) without incrementing scene index
-          liEl.childNodes.forEach((nested) => {
-            if (nested.nodeType === Node.ELEMENT_NODE) {
-              const nTag = (nested as HTMLElement).tagName;
-              if (nTag === 'OL' || nTag === 'UL') {
-                processNode(nested);
-              }
-            }
-          });
-          idx += 1;
-        }
-      });
-      return;
-    }
-
-    if (tag === 'UL') {
-      el.childNodes.forEach((child) => {
-        if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName === 'LI') {
-          const t = (child.textContent || '').trim();
-          if (t) lines.push(`- ${t}`);
-        }
-      });
-      return;
-    }
-
-    const t = (el.textContent || '').trim();
-    if (t) {
-      lines.push(listPrefix ? `${listPrefix} ${t}` : t);
-    }
-  };
-
-  doc.body.childNodes.forEach((node) => processNode(node));
-  return lines.join('\n');
-}
-
-function getDirectTextExcludingNestedLists(el: HTMLElement): string {
-  const parts: string[] = [];
-  el.childNodes.forEach((child) => {
-    if (child.nodeType === Node.ELEMENT_NODE) {
-      const tag = (child as HTMLElement).tagName;
-      if (tag === 'OL' || tag === 'UL') return;
-    }
-    const t = (child.textContent || '').trim();
-    if (t) parts.push(t);
-  });
-  return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 /**
