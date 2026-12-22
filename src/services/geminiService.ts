@@ -23,7 +23,7 @@ function cleanSceneNumber(raw: unknown, fallback: string): string {
   if (!text) return fallback;
 
   // Bóc số từ dạng "[PĐ 4]", "PĐ 4.a", "tập1pd4"
-  const bracketMatch = text.match(/\[\s*p[dđ]\s*(\d+(?:\.\w+|\w)?)\s*\]/i);
+  const bracketMatch = text.match(/\[\s*p[dđ]\s*(\d+(?:\.\w+\vert{}\w)?)\s*\]/i);
   if (bracketMatch) return bracketMatch[1];
 
   const tapPdMatch = text.match(/t[aậ]p\s*\d+\s*p[dđ]\s*(\d+(?:\.\w+|\w)?)/i);
@@ -95,7 +95,7 @@ async function callGemini(
       attempt < 2 &&
       (res.status === 503 || res.status === 429 || /high demand|overloaded|try again later/i.test(errMsg))
     ) {
-     await sleep(4500 * (attempt + 1));
+      await sleep(4500 * (attempt + 1));
       return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
     }
 
@@ -182,26 +182,28 @@ async function extractOffTracksWithGemini(
 
     const offPrompt = `Bạn là Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp.
 Đây là CỤM PHÂN ĐOẠN ${cIdx + 1}/${chunks.length} trích từ kịch bản "${fileName}".
-Hãy đọc THẬT KỸ từng dòng, từng dấu ngoặc đơn, từng đoạn miêu tả hành động và màn hình trong cụm này để trích xuất TẤT CẢ các đoạn OFF cần thu/lưu ý.
+Hãy đọc THẬT KỸ từng dòng, từng dấu ngoặc đơn, từng đoạn miêu tả hành động và màn hình trong cụm này để trích xuất ĐẦY ĐỦ và CHÍNH XÁC các đoạn OFF cần thu/lưu ý.
 
 BỘ QUY TẮC LỌC ĐOẠN OFF CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
-A. BẮT BUỘC NOTE OFF:
+A. BẮT BUỘC NOTE OFF (nếu có bất kỳ mục nào sau đây đều PHẢI lấy đủ, không bỏ sót):
 - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
 - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và TẤT CẢ các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
 - "PHONE_CALL": Chỉ note OFF cho cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
-- "OFF_SCREEN": Các câu thoại OFF thực sự không xuất hiện mặt diễn viên trong cảnh và không lấy từ phân đoạn quay khác.
+- "OFF_SCREEN": Các câu thoại OFF thực sự mà diễn viên KHÔNG xuất hiện mặt trong toàn bộ phân đoạn đó và không lấy source từ phân đoạn quay khác.
 - "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
+
 B. NOTE NGƯỢC VỀ PHÂN ĐOẠN GỐC (KHÔNG tách OFF ở phân đoạn phát lại):
 - Nếu một phân đoạn phát lại tiếng qua loa máy tính/điện thoại/intro lấy source từ một phân đoạn quay trước/sau (VD: PĐ 4 phát tiếng loa podcast lấy từ PĐ 3; PĐ 13 phát câu OFF intro lấy từ PĐ 14), hãy đặt sceneNumber là PHÂN ĐOẠN GỐC (PĐ 3 / PĐ 14) và ghi rõ trong "note": "Lưu ý quay sạch đoạn thoại dùng cho PĐ [X] để hậu kỳ lấy source chỉnh EQ/cắt ghép."
-C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỎ QUA):
+
+C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỘ LỌC LOẠI TRỪ BẮT BUỘC):
 - Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
 - Clip có quay hình trực tiếp (VD: clip-1).
 - Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
 - Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
-- Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (ví dụ: nói vọng từ ngoài vào rồi bước vào phòng -> diễn viên sẽ tự thoại lúc quay trực tiếp, KHÔNG phải đoạn OFF).
+- CỰC KỲ QUAN TRỌNG — DIỄN VIÊN CÓ MẶT TRONG CẢNH: Trước khi xuất bất kỳ câu "OFF_SCREEN" nào, hãy kiểm tra lại toàn bộ phân đoạn [PĐ X]. Nếu ngay sau hoặc trong cùng phân đoạn đó, nhân vật ấy CÓ bước vào hình / mở cửa bước vào / xuất hiện trực tiếp trong cảnh (dù lúc đầu nói vọng từ ngoài cửa vào, hay ngoài phòng nói vào) -> TUYỆT ĐỐI BỎ QUA, KHÔNG ĐƯỢC đưa vào offTracks vì diễn viên sẽ tự thoại lúc quay trực tiếp tại hiện trường.
 
-YÊU CẦU ĐẶC BIỆT:
-- QUY TẮC GOM NHÓM: Mỗi loại OFF (bình luận, chuỗi tin nhắn, chữ viết tay) trong CÙNG 1 phân đoạn [PĐ X] phải gom chung thành ĐÚNG 1 item (xuống dòng bên trong "lineOrDescription"), TUYỆT ĐỐI không tách lẻ từng dòng bình luận/tin nhắn thành nhiều item khác nhau.
+YÊU CẦU GOM NHÓM & CHÉP NGUYÊN VĂN:
+- CHỈ gom chung các dòng CÙNG MỘT NHÓM (ví dụ: nhiều bình luận liền nhau, hoặc chuỗi tin nhắn qua lại) trong cùng 1 phân đoạn [PĐ X] thành 1 item. Nếu trong cùng 1 phân đoạn có cả bình luận/tin nhắn LẪN một đoạn độc thoại/thoại OFF/chữ viết tay khác thì PHẢI tách thành các item riêng biệt, TUYỆT ĐỐI không được vì gom nhóm mà làm mất hoặc nuốt mất đoạn OFF còn lại.
 - Trong "lineOrDescription": PHẢI chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh. TUYỆT ĐỐI KHÔNG tóm tắt, KHÔNG viết lại hay lược bỏ bất kỳ dòng nào.
 - Trong "sceneNumber": CHỈ lấy đúng con số trong thẻ [PĐ X] có sẵn ở đầu dòng bối cảnh.
 - Nếu cụm phân đoạn này KHÔNG có đoạn OFF nào hợp lệ, trả về "offTracks": [].
@@ -241,7 +243,7 @@ ${chunkText}
 
     allOffTracks.push(...mapped);
 
-    // Nghỉ 2.5 giây giữa các cụm để API ổn định và không bị giới hạn tốc độ
+    // Nghỉ 4.5 giây giữa các cụm để API ổn định và không bị giới hạn tốc độ
     if (cIdx < chunks.length - 1) {
       await sleep(4500);
     }
@@ -294,225 +296,4 @@ NỘI DUNG KỊCH BẢN (${fileName}):
 ${truncatedText}
 """`;
 
-  const rawJson = await callGemini(apiKey, modelName, [{ text: scriptPrompt }], true);
-  const parsed = JSON.parse(rawJson) as ParsedScriptOnlyAIResponse;
-  const projectId = `proj_${Date.now()}`;
-
-  const scenes: Scene[] = (parsed.scenes || []).map((s, idx) => {
-    const mics = Number(s.estimatedMics) || s.characters?.length || 1;
-    const cleanNum = cleanSceneNumber(s.sceneNumber, String(idx + 1));
-    return {
-      id: `${projectId}_sc_${idx}`,
-      sceneNumber: cleanNum,
-      heading: (s.heading || `Phân đoạn ${cleanNum}`).replace(/^\[\s*PĐ\s*\w+\s*\]\s*/i, ''),
-      locationType: s.locationType || 'NỘI',
-      timeOfDay: s.timeOfDay || 'NGÀY',
-      summary: s.summary || '',
-      characters: Array.isArray(s.characters) ? s.characters : [],
-      estimatedMics: mics,
-      micNotes: s.micNotes || '',
-      soundWarnings: Array.isArray(s.soundWarnings) ? s.soundWarnings : [],
-      hasHighMicCount: mics >= highMicThreshold,
-    };
-  });
-
-  const project: ScriptProject = {
-    id: projectId,
-    title: parsed.title || fileName.replace(/\.(docx?|txt)$/i, ''),
-    episodeName: parsed.episodeName || 'Tập hiện tại',
-    fileName,
-    summary: parsed.summary || '',
-    overallSoundNotes: Array.isArray(parsed.overallSoundNotes) ? parsed.overallSoundNotes : [],
-    scenes,
-    rawTextPreview: truncatedText.slice(0, 1500),
-    createdAt: Date.now(),
-  };
-
-  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 2 PĐ)
-  const offTracks = await extractOffTracksWithGemini(
-    apiKey,
-    modelName,
-    truncatedText,
-    fileName,
-    projectId
-  );
-
-  return { project, offTracks };
-}
-
-interface ParsedScheduleAIResponse {
-  days: Array<{
-    dateLabel: string;
-    dayTitle: string;
-    totalCastCount: number;
-    maxMicsNeeded: number;
-    alertMessage: string;
-    aiDailySummary: string;
-    entries: Array<{
-      sceneNumber: string;
-      timeSlot: string;
-      location: string;
-      cast: string[];
-      castCount: number;
-      estimatedMics: number;
-      notes: string;
-    }>;
-  }>;
-}
-
-function buildScriptContextForSchedule(scenes: Scene[]): string {
-  if (!scenes.length) return 'Chưa có dữ liệu kịch bản.';
-  return scenes
-    .map(
-      (s) =>
-        `PĐ ${s.sceneNumber} (${s.locationType} - ${s.timeOfDay}): ${s.summary} | Nhân vật: ${s.characters.join(
-          ', '
-        )} | Mic ước tính: ${s.estimatedMics} | Lưu ý: ${s.soundWarnings.join('; ')}`
-    )
-    .join('\n');
-}
-
-export async function analyzeScheduleImageWithGemini(
-  apiKey: string,
-  modelName: string,
-  imageBase64: string,
-  mimeType: string,
-  project: ScriptProject | null,
-  highMicThreshold: number
-): Promise<ScheduleDay[]> {
-  const scriptContext = project ? buildScriptContextForSchedule(project.scenes) : '';
-
-  const prompt = `Bạn là trợ lý âm thanh tiền kỳ phim truyền hình. Hãy đọc ẢNH LỊCH QUAY HÀNG NGÀY (Call Sheet) đính kèm và đối chiếu với tóm tắt kịch bản (nếu có).
-
-Hãy trích xuất chính xác:
-- Ngày quay (dateLabel), tiêu đề ngày (dayTitle).
-- Danh sách từng phân đoạn quay trong ngày theo đúng thứ tự trên ảnh lịch:
-  - sceneNumber: CHỈ ghi số phân đoạn (VD: "1", "4.a", "tập4pd5.a"). TUYỆT ĐỐI KHÔNG ghi tên địa điểm/bối cảnh vào trường này.
-  - timeSlot: Khung giờ quay (nếu có)
-  - location: Bối cảnh / địa điểm
-  - cast: Danh sách diễn viên/nhân vật tham gia trong phân đoạn đó
-  - castCount: Số lượng diễn viên
-  - estimatedMics: Số mic cần dùng cho phân đoạn (ưu tiên đối chiếu kịch bản + số diễn viên trên lịch)
-  - notes: Lưu ý âm thanh riêng cho phân đoạn (cảnh mưa, nước tạt, không áo, nhiều mic, đoạn off...)
-- Tổng số diễn viên xuất hiện trong ngày (totalCastCount).
-- Số mic tối đa cần chuẩn bị trong ngày (maxMicsNeeded).
-- alertMessage: Cảnh báo nổi bật nếu ngày hôm đó có phân đoạn >= ${highMicThreshold} mic hoặc có cảnh mưa/nước nguy hiểm cho thiết bị.
-- aiDailySummary: Tóm tắt ngắn gọn lịch quay hôm nay cho kỹ thuật viên âm thanh (2-4 câu).
-
-KỊCH BẢN ĐỐI CHIẾU:
-${scriptContext}
-
-Trả về JSON theo schema:
-{
-  "days": [
-    {
-      "dateLabel": "21/12/2026",
-      "dayTitle": "Ngày quay 01",
-      "totalCastCount": 8,
-      "maxMicsNeeded": 5,
-      "alertMessage": "Cảnh báo: Phân đoạn cần nhiều mic hoặc có mưa/nước...",
-      "aiDailySummary": "Tóm tắt ngày quay...",
-      "entries": [ ... ]
-    }
-  ]
-}`;
-
-  const rawJson = await callGemini(
-    apiKey,
-    modelName,
-    [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }],
-    true
-  );
-
-  const parsed = JSON.parse(rawJson) as ParsedScheduleAIResponse;
-  return mapScheduleDays(parsed, project?.id || 'general', 'image', highMicThreshold);
-}
-
-export async function analyzeExcelScheduleWithGemini(
-  apiKey: string,
-  modelName: string,
-  excelText: string,
-  project: ScriptProject | null,
-  highMicThreshold: number
-): Promise<ScheduleDay[]> {
-  const scriptContext = project ? buildScriptContextForSchedule(project.scenes) : '';
-
-  const prompt = `Bạn là trợ lý âm thanh tiền kỳ phim truyền hình. Hãy đọc file LỊCH QUAY DÀI NGÀY (từ Excel) dưới đây, tách thành từng ngày quay riêng biệt và đối chiếu với kịch bản (nếu có).
-
-Với MỖI NGÀY QUAY, hãy trích xuất:
-- dateLabel, dayTitle
-- totalCastCount (tổng số diễn viên trong ngày)
-- maxMicsNeeded (số mic tối đa cần chuẩn bị cho phân đoạn đông nhất trong ngày)
-- alertMessage (cảnh báo nếu ngày đó đông diễn viên, cần >= ${highMicThreshold} mic, hoặc có cảnh mưa/nước/không mặc áo)
-- aiDailySummary (tóm tắt các phân đoạn quay trong ngày + lưu ý âm thanh chính)
-- entries: từng phân đoạn (sceneNumber - CHỈ ghi số/mã phân đoạn, KHÔNG ghi địa điểm; timeSlot; location; cast; castCount; estimatedMics; notes)
-
-KỊCH BẢN ĐỐI CHIẾU:
-${scriptContext}
-
-DỮ LIỆU EXCEL LỊCH QUAY:
-"""
-${excelText.slice(0, 200000)}
-"""
-
-Trả về JSON theo schema:
-{
-  "days": [
-    {
-      "dateLabel": "...",
-      "dayTitle": "...",
-      "totalCastCount": 0,
-      "maxMicsNeeded": 0,
-      "alertMessage": "...",
-      "aiDailySummary": "...",
-      "entries": []
-    }
-  ]
-}`;
-
-  const rawJson = await callGemini(apiKey, modelName, [{ text: prompt }], true);
-  const parsed = JSON.parse(rawJson) as ParsedScheduleAIResponse;
-  return mapScheduleDays(parsed, project?.id || 'general', 'excel', highMicThreshold);
-}
-
-function mapScheduleDays(
-  parsed: ParsedScheduleAIResponse,
-  projectId: string,
-  sourceType: 'image' | 'excel',
-  highMicThreshold: number
-): ScheduleDay[] {
-  return (parsed.days || []).map((d, idx) => {
-    const entries = (d.entries || []).map((e, eIdx) => {
-      const cast = Array.isArray(e.cast) ? e.cast : [];
-      const castCount = Number(e.castCount) || cast.length;
-      const estimatedMics = Number(e.estimatedMics) || Math.max(1, castCount);
-      return {
-        sceneNumber: cleanSceneNumber(e.sceneNumber, String(eIdx + 1)),
-        timeSlot: e.timeSlot || '',
-        location: e.location || '',
-        cast,
-        castCount,
-        estimatedMics,
-        notes: e.notes || '',
-      };
-    });
-
-    const computedMaxMics = entries.reduce((max, e) => Math.max(max, e.estimatedMics), 0);
-    const maxMicsNeeded = Math.max(Number(d.maxMicsNeeded) || 0, computedMaxMics);
-
-    return {
-      id: `sched_${Date.now()}_${idx}`,
-      projectId,
-      dateLabel: d.dateLabel || `Ngày ${idx + 1}`,
-      dayTitle: d.dayTitle || `Lịch quay ${idx + 1}`,
-      totalCastCount: Number(d.totalCastCount) || 0,
-      maxMicsNeeded,
-      highMicAlert: maxMicsNeeded >= highMicThreshold,
-      alertMessage: d.alertMessage || '',
-      aiDailySummary: d.aiDailySummary || '',
-      entries,
-      sourceType,
-      createdAt: Date.now(),
-    };
-  });
-}
+  const rawJson = await callGemini(apiKey, modelName, [{
