@@ -2,20 +2,21 @@ import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 
 /**
- * Extracts readable text from .docx, .doc (best-effort binary extraction), or .txt files.
+ * Extracts readable text from .docx, .doc (best-effort binary extraction), or .txt files
+ * and automatically tags scene headings with deterministic [PĐ X] numbers.
  */
 export async function extractScriptText(file: File): Promise<{ text: string; warning?: string }> {
   const name = file.name.toLowerCase();
 
   if (name.endsWith('.txt') || name.endsWith('.md')) {
     const text = await file.text();
-    return { text: normalizeWhitespace(text) };
+    return { text: autoNumberScenes(normalizeWhitespace(text)) };
   }
 
   if (name.endsWith('.docx')) {
     const arrayBuffer = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer });
-    return { text: normalizeWhitespace(result.value) };
+    return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
   }
 
   if (name.endsWith('.doc')) {
@@ -24,7 +25,7 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
     const header = new Uint8Array(arrayBuffer.slice(0, 4));
     if (header[0] === 0x50 && header[1] === 0x4b) {
       const result = await mammoth.extractRawText({ arrayBuffer });
-      return { text: normalizeWhitespace(result.value) };
+      return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
     }
 
     const extracted = extractTextFromLegacyDoc(arrayBuffer);
@@ -34,13 +35,61 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
       );
     }
     return {
-      text: extracted,
+      text: autoNumberScenes(extracted),
       warning:
         'File .doc định dạng cũ đã được trích xuất văn bản. Nếu thấy thiếu chữ, bạn nên lưu sang .docx để đạt độ chính xác 100%.',
     };
   }
 
   throw new Error('Định dạng kịch bản chưa hỗ trợ. Vui lòng chọn file .doc, .docx hoặc .txt.');
+}
+
+/**
+ * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines that don't already have a scene number.
+ * This prevents the AI from miscounting or skipping scenes.
+ */
+function autoNumberScenes(text: string): string {
+  const lines = text.split('\n');
+  let sceneCounter = 0;
+
+  // Check if a line is already tagged/numbered (e.g. "1.", "PĐ 2", "tập4pd5.a", "[PĐ 3]")
+  const alreadyNumberedRegex =
+    /^(\[?\s*(?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*\d+|^\d{1,3}(?:\.\w+|\w)?\s*[\.\-\:\/])/i;
+
+  // Match typical Vietnamese TV drama scene headings
+  const intExtRegex = /\b(n[oộ]i|ngo[aạ]i)\b/i;
+  const timeOfDayRegex = /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng)\b/i;
+  const specialSceneRegex =
+    /^\s*\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
+
+  // Ignore lines that are obviously dialogue/action descriptions or section markers
+  const ignoreLineRegex =
+    /^(h[eế]t\s*t[aậ]p|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh)/i;
+
+  const result = lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return line;
+    if (trimmed.length > 120) return line; // Scene headings are relatively short
+    if (ignoreLineRegex.test(trimmed)) return line;
+
+    // Detect if this line is a scene heading
+    const isIntExtHeading =
+      intExtRegex.test(trimmed) &&
+      (timeOfDayRegex.test(trimmed) || /\./.test(trimmed) || /\/\s*(?:n[oộ]i|ngo[aạ]i)/i.test(trimmed));
+    const isSpecialHeading = specialSceneRegex.test(trimmed);
+
+    if (isIntExtHeading || isSpecialHeading) {
+      if (alreadyNumberedRegex.test(trimmed)) {
+        return line; // Keep original script scene number if it exists
+      }
+      sceneCounter += 1;
+      return `[PĐ ${sceneCounter}] ${trimmed}`;
+    }
+
+    return line;
+  });
+
+  return result.join('\n');
 }
 
 /**
