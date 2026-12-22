@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Calendar, FileText, Radio, Clapperboard, Settings, Headphones, WifiOff } from 'lucide-react';
+import { Calendar, FileText, Radio, Clapperboard, Settings, Headphones, WifiOff, Loader2 } from 'lucide-react';
 import type { AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
 import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
+import { extractScriptText } from './services/fileParsers';
+import { analyzeScriptWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
 import { ScriptTab } from './components/ScriptTab';
 import { OffTrackTab } from './components/OffTrackTab';
@@ -9,6 +11,17 @@ import { TakeNotesTab } from './components/TakeNotesTab';
 import { SettingsTab } from './components/SettingsTab';
 
 type TabKey = 'schedule' | 'script' | 'off' | 'takes' | 'settings';
+
+export interface ScriptQueueState {
+  loading: boolean;
+  progress: { current: number; total: number } | null;
+  statusMsg: string | null;
+  errorMsg: string | null;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function App() {
   const [state, setState] = useState<AppDataState>(INITIAL_STATE);
@@ -18,6 +31,14 @@ export function App() {
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+
+  // State hàng chờ đặt ở App.tsx để chuyển tab vẫn chạy ngầm xuyên suốt
+  const [scriptQueue, setScriptQueue] = useState<ScriptQueueState>({
+    loading: false,
+    progress: null,
+    statusMsg: null,
+    errorMsg: null,
+  });
 
   useEffect(() => {
     loadAppState().then((saved) => {
@@ -53,6 +74,97 @@ export function App() {
       activeProjectId: project.id,
       offTracks: [...newOffTracks, ...prev.offTracks],
     }));
+  };
+
+  const handleQueueScripts = async (files: File[]) => {
+    if (!files.length) return;
+
+    if (!state.settings.geminiApiKey.trim()) {
+      setScriptQueue({
+        loading: false,
+        progress: null,
+        statusMsg: null,
+        errorMsg: 'Bạn chưa nhập Gemini API Key. Hãy vào mục Cài đặt để nhập key trước nhé.',
+      });
+      return;
+    }
+
+    const apiKey = state.settings.geminiApiKey;
+    const modelName = state.settings.modelName;
+    const highMicThreshold = state.settings.highMicThreshold;
+
+    setScriptQueue({
+      loading: true,
+      progress: { current: 0, total: files.length },
+      statusMsg: `Bắt đầu xử lý ${files.length} kịch bản...`,
+      errorMsg: null,
+    });
+
+    let successCount = 0;
+    const failedFiles: string[] = [];
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setScriptQueue((prev) => ({
+          ...prev,
+          loading: true,
+          progress: { current: i + 1, total: files.length },
+          statusMsg: `[${i + 1}/${files.length}] Đang đọc file "${file.name}"...`,
+        }));
+
+        try {
+          const { text, warning } = await extractScriptText(file);
+          setScriptQueue((prev) => ({
+            ...prev,
+            statusMsg: `[${i + 1}/${files.length}] ${warning ? warning + ' ' : ''}Đang gửi AI phân tích kỹ "${file.name}", đếm mic & lọc đoạn Off...`,
+          }));
+
+          const { project, offTracks } = await analyzeScriptWithGemini(
+            apiKey,
+            modelName,
+            text,
+            file.name,
+            highMicThreshold
+          );
+
+          handleAddProject(project, offTracks);
+          successCount++;
+
+          if (i < files.length - 1) {
+            setScriptQueue((prev) => ({
+              ...prev,
+              statusMsg: `[${i + 1}/${files.length}] Xong "${file.name}" (${project.scenes.length} PĐ, ${offTracks.length} Off). Nghỉ 6 giây trước khi chạy tập tiếp theo...`,
+            }));
+            await sleep(6000);
+          } else {
+            setScriptQueue((prev) => ({
+              ...prev,
+              statusMsg:
+                files.length === 1
+                  ? `Hoàn tất! Đã tách ${project.scenes.length} phân đoạn và ${offTracks.length} đoạn cần lưu ý Off.`
+                  : `Hoàn tất hàng chờ! Đã phân tích thành công ${successCount}/${files.length} kịch bản.`,
+            }));
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Lỗi không xác định';
+          failedFiles.push(`${file.name} (${msg})`);
+        }
+      }
+
+      if (failedFiles.length > 0) {
+        setScriptQueue((prev) => ({
+          ...prev,
+          errorMsg: `Có ${failedFiles.length}/${files.length} file gặp lỗi: ${failedFiles.join(' | ')}`,
+        }));
+      }
+    } finally {
+      setScriptQueue((prev) => ({
+        ...prev,
+        loading: false,
+        progress: null,
+      }));
+    }
   };
 
   const handleUpdateProject = (
@@ -168,6 +280,21 @@ export function App() {
         </div>
       </header>
 
+      {/* Thanh tiến độ nổi khi đang xử lý hàng chờ ở nền (chuyển tab vẫn thấy) */}
+      {scriptQueue.loading && activeTab !== 'script' && (
+        <button
+          onClick={() => setActiveTab('script')}
+          className="mx-3.5 mt-3 rounded-xl bg-amber-500/15 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-200 flex items-center gap-2 text-left"
+        >
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-400" />
+          <span className="truncate flex-1">
+            {scriptQueue.progress
+              ? `Đang xử lý tập ${scriptQueue.progress.current}/${scriptQueue.progress.total} ở nền...`
+              : 'Đang xử lý kịch bản ở nền...'}
+          </span>
+        </button>
+      )}
+
       {/* Main Content */}
       <main className="flex-1 px-3.5 pt-3.5 overflow-y-auto">
         {activeTab === 'schedule' && (
@@ -188,8 +315,9 @@ export function App() {
             projects={state.projects}
             activeProjectId={state.activeProjectId}
             settings={state.settings}
+            queueState={scriptQueue}
+            onQueueScripts={handleQueueScripts}
             onSelectProject={(id) => setState((prev) => ({ ...prev, activeProjectId: id }))}
-            onAddProject={handleAddProject}
             onUpdateProject={handleUpdateProject}
             onDeleteProject={handleDeleteProject}
             onOpenSettings={() => setActiveTab('settings')}
