@@ -95,7 +95,7 @@ async function callGemini(
       attempt < 2 &&
       (res.status === 503 || res.status === 429 || /high demand|overloaded|try again later/i.test(errMsg))
     ) {
-      await sleep(2000 * (attempt + 1));
+      await sleep(2500 * (attempt + 1));
       return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
     }
 
@@ -147,14 +147,14 @@ interface ParsedOffTracksAIResponse {
   }>;
 }
 
-// Cắt kịch bản thành từng cụm nhỏ theo thẻ [PĐ X]
-function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 5): string[] {
+// Cắt kịch bản thành từng cụm nhỏ theo thẻ [PĐ X] (mặc định 2 phân đoạn/lượt để rà thật kỹ)
+function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 2): string[] {
   const parts = scriptText.split(/(?=\[\s*P[DĐ]\s*\d+)/i).filter((p) => p.trim().length > 0);
   if (parts.length <= 1) {
     // Dự phòng nếu file không có thẻ [PĐ X] rõ ràng
     const chunks: string[] = [];
-    for (let i = 0; i < scriptText.length; i += 12000) {
-      chunks.push(scriptText.slice(i, i + 12000));
+    for (let i = 0; i < scriptText.length; i += 5000) {
+      chunks.push(scriptText.slice(i, i + 5000));
     }
     return chunks;
   }
@@ -166,7 +166,7 @@ function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 5): str
   return chunks;
 }
 
-// LƯỢT 2 CHUYÊN BIỆT: Quét chậm rãi từng cụm 5 phân đoạn để không sót & không lệch
+// LƯỢT 2 CHUYÊN BIỆT: Quét chậm rãi từng cụm 2 phân đoạn để không sót & không lệch
 async function extractOffTracksWithGemini(
   apiKey: string,
   modelName: string,
@@ -174,7 +174,7 @@ async function extractOffTracksWithGemini(
   fileName: string,
   projectId: string
 ): Promise<OffTrackItem[]> {
-  const chunks = splitScriptIntoSceneChunks(truncatedText, 5);
+  const chunks = splitScriptIntoSceneChunks(truncatedText, 2);
   const allOffTracks: OffTrackItem[] = [];
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
@@ -182,23 +182,23 @@ async function extractOffTracksWithGemini(
 
     const offPrompt = `Bạn là Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp.
 Đây là CỤM PHÂN ĐOẠN ${cIdx + 1}/${chunks.length} trích từ kịch bản "${fileName}".
-Hãy đọc THẬT KỸ từng dòng trong cụm này và trích xuất TẤT CẢ các đoạn OFF cần thu/lưu ý.
+Hãy đọc THẬT KỸ từng dòng, từng dấu ngoặc đơn, từng đoạn miêu tả hành động và màn hình trong cụm này để trích xuất TẤT CẢ các đoạn OFF cần thu/lưu ý.
 
 BỘ QUY TẮC LỌC ĐOẠN OFF CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
 A. BẮT BUỘC NOTE OFF:
-  - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
-  - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và TẤT CẢ các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
-  - "PHONE_CALL": Chỉ note OFF cho cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
-  - "OFF_SCREEN": Các câu thoại OFF thực sự không xuất hiện mặt diễn viên trong cảnh và không lấy từ phân đoạn quay khác.
-  - "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
+- "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
+- "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và TẤT CẢ các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
+- "PHONE_CALL": Chỉ note OFF cho cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
+- "OFF_SCREEN": Các câu thoại OFF thực sự không xuất hiện mặt diễn viên trong cảnh và không lấy từ phân đoạn quay khác.
+- "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
 B. NOTE NGƯỢC VỀ PHÂN ĐOẠN GỐC (KHÔNG tách OFF ở phân đoạn phát lại):
-  - Nếu một phân đoạn phát lại tiếng qua loa máy tính/điện thoại/intro lấy source từ một phân đoạn quay trước/sau (VD: PĐ 4 phát tiếng loa podcast lấy từ PĐ 3; PĐ 13 phát câu OFF intro lấy từ PĐ 14), hãy đặt sceneNumber là PHÂN ĐOẠN GỐC (PĐ 3 / PĐ 14) và ghi rõ trong "note": "Lưu ý quay sạch đoạn thoại dùng cho PĐ [X] để hậu kỳ lấy source chỉnh EQ/cắt ghép."
+- Nếu một phân đoạn phát lại tiếng qua loa máy tính/điện thoại/intro lấy source từ một phân đoạn quay trước/sau (VD: PĐ 4 phát tiếng loa podcast lấy từ PĐ 3; PĐ 13 phát câu OFF intro lấy từ PĐ 14), hãy đặt sceneNumber là PHÂN ĐOẠN GỐC (PĐ 3 / PĐ 14) và ghi rõ trong "note": "Lưu ý quay sạch đoạn thoại dùng cho PĐ [X] để hậu kỳ lấy source chỉnh EQ/cắt ghép."
 C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỎ QUA):
-  - Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
-  - Clip có quay hình trực tiếp (VD: clip-1).
-  - Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
-  - Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
-  - Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (ví dụ: nói vọng từ ngoài vào rồi bước vào phòng -> diễn viên sẽ tự thoại lúc quay trực tiếp, KHÔNG phải đoạn OFF).
+- Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
+- Clip có quay hình trực tiếp (VD: clip-1).
+- Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
+- Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
+- Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (ví dụ: nói vọng từ ngoài vào rồi bước vào phòng -> diễn viên sẽ tự thoại lúc quay trực tiếp, KHÔNG phải đoạn OFF).
 
 YÊU CẦU ĐẶC BIỆT:
 - QUY TẮC GOM NHÓM: Mỗi loại OFF (bình luận, chuỗi tin nhắn, chữ viết tay) trong CÙNG 1 phân đoạn [PĐ X] phải gom chung thành ĐÚNG 1 item (xuống dòng bên trong "lineOrDescription"), TUYỆT ĐỐI không tách lẻ từng dòng bình luận/tin nhắn thành nhiều item khác nhau.
@@ -241,9 +241,9 @@ ${chunkText}
 
     allOffTracks.push(...mapped);
 
-    // Nghỉ 1 giây giữa các cụm để tránh vượt giới hạn tốc độ API
+    // Nghỉ 2.5 giây giữa các cụm để API ổn định và không bị giới hạn tốc độ
     if (cIdx < chunks.length - 1) {
-      await sleep(1000);
+      await sleep(2500);
     }
   }
 
@@ -328,7 +328,7 @@ ${truncatedText}
     createdAt: Date.now(),
   };
 
-  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 5 PĐ)
+  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 2 PĐ)
   const offTracks = await extractOffTracksWithGemini(
     apiKey,
     modelName,
