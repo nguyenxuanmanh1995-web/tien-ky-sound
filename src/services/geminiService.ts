@@ -147,7 +147,26 @@ interface ParsedOffTracksAIResponse {
   }>;
 }
 
-// LƯỢT 2 CHUYÊN BIỆT: Chỉ tập trung rà soát OFF từ đầu đến cuối tập
+// Cắt kịch bản thành từng cụm nhỏ theo thẻ [PĐ X]
+function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 5): string[] {
+  const parts = scriptText.split(/(?=\[\s*P[DĐ]\s*\d+)/i).filter((p) => p.trim().length > 0);
+  if (parts.length <= 1) {
+    // Dự phòng nếu file không có thẻ [PĐ X] rõ ràng
+    const chunks: string[] = [];
+    for (let i = 0; i < scriptText.length; i += 12000) {
+      chunks.push(scriptText.slice(i, i + 12000));
+    }
+    return chunks;
+  }
+
+  const chunks: string[] = [];
+  for (let i = 0; i < parts.length; i += scenesPerChunk) {
+    chunks.push(parts.slice(i, i + scenesPerChunk).join('\n\n'));
+  }
+  return chunks;
+}
+
+// LƯỢT 2 CHUYÊN BIỆT: Quét chậm rãi từng cụm 5 phân đoạn để không sót & không lệch
 async function extractOffTracksWithGemini(
   apiKey: string,
   modelName: string,
@@ -155,8 +174,15 @@ async function extractOffTracksWithGemini(
   fileName: string,
   projectId: string
 ): Promise<OffTrackItem[]> {
-  const offPrompt = `Bạn là một Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp.
-Nhiệm vụ DUY NHẤT của bạn là đọc LẦN LƯỢT từ phân đoạn [PĐ 1] đến hết tập trong kịch bản dưới đây và trích xuất TẤT CẢ các đoạn OFF cần thu/lưu ý.
+  const chunks = splitScriptIntoSceneChunks(truncatedText, 5);
+  const allOffTracks: OffTrackItem[] = [];
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    const chunkText = chunks[cIdx];
+
+    const offPrompt = `Bạn là Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp.
+Đây là CỤM PHÂN ĐOẠN ${cIdx + 1}/${chunks.length} trích từ kịch bản "${fileName}".
+Hãy đọc THẬT KỸ từng dòng trong cụm này và trích xuất TẤT CẢ các đoạn OFF cần thu/lưu ý.
 
 BỘ QUY TẮC LỌC ĐOẠN OFF CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
 A. BẮT BUỘC NOTE OFF:
@@ -175,9 +201,10 @@ C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỎ QUA):
   - Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (ví dụ: nói vọng từ ngoài vào rồi bước vào phòng -> diễn viên sẽ tự thoại lúc quay trực tiếp, KHÔNG phải đoạn OFF).
 
 YÊU CẦU ĐẶC BIỆT:
-- Không được bỏ sót bất kỳ dòng bình luận, tin nhắn, chữ viết tay nào.
+- QUY TẮC GOM NHÓM: Mỗi loại OFF (bình luận, chuỗi tin nhắn, chữ viết tay) trong CÙNG 1 phân đoạn [PĐ X] phải gom chung thành ĐÚNG 1 item (xuống dòng bên trong "lineOrDescription"), TUYỆT ĐỐI không tách lẻ từng dòng bình luận/tin nhắn thành nhiều item khác nhau.
 - Trong "lineOrDescription": PHẢI chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh. TUYỆT ĐỐI KHÔNG tóm tắt, KHÔNG viết lại hay lược bỏ bất kỳ dòng nào.
 - Trong "sceneNumber": CHỈ lấy đúng con số trong thẻ [PĐ X] có sẵn ở đầu dòng bối cảnh.
+- Nếu cụm phân đoạn này KHÔNG có đoạn OFF nào hợp lệ, trả về "offTracks": [].
 
 Trả về JSON theo schema:
 {
@@ -192,25 +219,35 @@ Trả về JSON theo schema:
   ]
 }
 
-NỘI DUNG KỊCH BẢN (${fileName}):
+NỘI DUNG CỤM PHÂN ĐOẠN:
 """
-${truncatedText}
+${chunkText}
 """`;
 
-  const rawOffJson = await callGemini(apiKey, modelName, [{ text: offPrompt }], true);
-  const parsedOff = JSON.parse(rawOffJson) as ParsedOffTracksAIResponse;
+    const rawOffJson = await callGemini(apiKey, modelName, [{ text: offPrompt }], true);
+    const parsedOff = JSON.parse(rawOffJson) as ParsedOffTracksAIResponse;
 
-  return (parsedOff.offTracks || []).map((o, idx) => ({
-    id: `${projectId}_off_${idx}_${Date.now()}`,
-    projectId,
-    sceneNumber: cleanSceneNumber(o.sceneNumber, '?'),
-    character: o.character || 'Không rõ',
-    type: o.type || 'OFF_SCREEN',
-    lineOrDescription: o.lineOrDescription || '',
-    note: o.note || '',
-    status: 'pending',
-    createdAt: Date.now(),
-  }));
+    const mapped = (parsedOff.offTracks || []).map((o, idx) => ({
+      id: `${projectId}_off_${cIdx}_${idx}_${Date.now()}`,
+      projectId,
+      sceneNumber: cleanSceneNumber(o.sceneNumber, '?'),
+      character: o.character || 'Không rõ',
+      type: o.type || 'OFF_SCREEN',
+      lineOrDescription: o.lineOrDescription || '',
+      note: o.note || '',
+      status: 'pending' as const,
+      createdAt: Date.now(),
+    }));
+
+    allOffTracks.push(...mapped);
+
+    // Nghỉ 1 giây giữa các cụm để tránh vượt giới hạn tốc độ API
+    if (cIdx < chunks.length - 1) {
+      await sleep(1000);
+    }
+  }
+
+  return allOffTracks;
 }
 
 export async function analyzeScriptWithGemini(
@@ -291,7 +328,7 @@ ${truncatedText}
     createdAt: Date.now(),
   };
 
-  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF
+  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 5 PĐ)
   const offTracks = await extractOffTracksWithGemini(
     apiKey,
     modelName,
