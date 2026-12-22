@@ -13,40 +13,33 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import type { AppSettings, OffTrackItem, ScriptProject } from '../types';
-import { extractScriptText } from '../services/fileParsers';
-import { analyzeScriptWithGemini } from '../services/geminiService';
+import type { AppSettings, ScriptProject } from '../types';
+import type { ScriptQueueState } from '../App';
 
 interface ScriptTabProps {
   projects: ScriptProject[];
   activeProjectId: string | null;
   settings: AppSettings;
+  queueState: ScriptQueueState;
+  onQueueScripts: (files: File[]) => void;
   onSelectProject: (id: string) => void;
-  onAddProject: (project: ScriptProject, offTracks: OffTrackItem[]) => void;
   onUpdateProject: (id: string, updates: Partial<Pick<ScriptProject, 'title' | 'episodeName'>>) => void;
   onDeleteProject: (id: string) => void;
   onOpenSettings: () => void;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export const ScriptTab: React.FC<ScriptTabProps> = ({
   projects,
   activeProjectId,
   settings,
+  queueState,
+  onQueueScripts,
   onSelectProject,
-  onAddProject,
   onUpdateProject,
   onDeleteProject,
   onOpenSettings,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [loading, setLoading] = useState(false);
-  const [queueProgress, setQueueProgress] = useState<{ current: number; total: number } | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyHighMic, setOnlyHighMic] = useState(false);
 
@@ -55,6 +48,7 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
   const [editTitle, setEditTitle] = useState('');
 
   const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
+  const { loading, progress: queueProgress, statusMsg, errorMsg } = queueState;
 
   const startEditMeta = () => {
     if (!activeProject) return;
@@ -74,77 +68,13 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
     setIsEditingMeta(false);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
     const files = Array.from(fileList);
     e.target.value = '';
-
-    if (!settings.geminiApiKey.trim()) {
-      setErrorMsg('Bạn chưa nhập Gemini API Key. Hãy vào mục Cài đặt để nhập key trước nhé.');
-      return;
-    }
-
-    setLoading(true);
-    setErrorMsg(null);
-    setQueueProgress({ current: 0, total: files.length });
-
-    let successCount = 0;
-    const failedFiles: string[] = [];
-
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setQueueProgress({ current: i + 1, total: files.length });
-        setStatusMsg(
-          `[${i + 1}/${files.length}] Đang đọc file "${file.name}"...`
-        );
-
-        try {
-          const { text, warning } = await extractScriptText(file);
-          setStatusMsg(
-            `[${i + 1}/${files.length}] ${warning ? warning + ' ' : ''}Đang gửi AI phân tích kỹ "${file.name}", đếm mic & lọc đoạn Off...`
-          );
-
-          const { project, offTracks } = await analyzeScriptWithGemini(
-            settings.geminiApiKey,
-            settings.modelName,
-            text,
-            file.name,
-            settings.highMicThreshold
-          );
-
-          onAddProject(project, offTracks);
-          successCount++;
-
-          if (i < files.length - 1) {
-            setStatusMsg(
-              `[${i + 1}/${files.length}] Xong "${file.name}" (${project.scenes.length} PĐ, ${offTracks.length} Off). Nghỉ 6 giây trước khi chạy tập tiếp theo...`
-            );
-            await sleep(6000);
-          } else {
-            setStatusMsg(
-              files.length === 1
-                ? `Hoàn tất! Đã tách ${project.scenes.length} phân đoạn và ${offTracks.length} đoạn cần lưu ý Off.`
-                : `Hoàn tất hàng chờ! Đã phân tích thành công ${successCount}/${files.length} kịch bản.`
-            );
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Lỗi không xác định';
-          failedFiles.push(`${file.name} (${msg})`);
-        }
-      }
-
-      if (failedFiles.length > 0) {
-        setErrorMsg(
-          `Có ${failedFiles.length}/${files.length} file gặp lỗi: ${failedFiles.join(' | ')}`
-        );
-      }
-    } finally {
-      setLoading(false);
-      setQueueProgress(null);
-    }
+    onQueueScripts(files);
   };
 
   const filteredScenes = (activeProject?.scenes || []).filter((sc) => {
@@ -170,7 +100,7 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
               Tải lên Kịch bản (.doc / .docx / .txt)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Có thể chọn 1 hoặc nhiều tập cùng lúc. AI sẽ xếp hàng rà kỹ lần lượt từng tập một.
+              Có thể chọn 1 hoặc nhiều tập cùng lúc. AI sẽ xếp hàng rà kỹ lần lượt từng tập một (chuyển tab vẫn chạy ngầm).
             </p>
           </div>
         </div>
