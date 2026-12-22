@@ -243,7 +243,7 @@ ${chunkText}
 
     // Nghỉ 2.5 giây giữa các cụm để API ổn định và không bị giới hạn tốc độ
     if (cIdx < chunks.length - 1) {
-      await sleep(2500);
+      await sleep(4500);
     }
   }
 
