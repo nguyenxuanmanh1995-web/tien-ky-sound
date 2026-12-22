@@ -182,38 +182,29 @@ async function extractOffTracksWithGemini(
 
     const offPrompt = `Bạn là Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp, dày dạn kinh nghiệm hiện trường.
 Đây là CỤM PHÂN ĐOẠN ${cIdx + 1}/${chunks.length} trích từ kịch bản "${fileName}".
-Hãy đọc THẬT KỸ từng dòng, từng dấu ngoặc đơn, từng đoạn miêu tả hành động và màn hình trong cụm này để lọc các đoạn OFF theo tư duy LINH HOẠT, THỰC TẾ HIỆN TRƯỜNG (không máy móc, không cứng nhắc).
+Hãy đọc THẬT KỸ từng dòng, từng dấu ngoặc đơn, từng đoạn miêu tả hành động và màn hình trong cụm này để lọc các đoạn OFF cần thu bù thực tế.
 
-NGUYÊN TẮC LỌC & XỬ LÝ LINH HOẠT:
 A. CÁC LOẠI OFF CẦN NOTE ĐẦY ĐỦ:
 - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
 - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và TẤT CẢ các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
 - "PHONE_CALL": Cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
-- "OFF_SCREEN": Các câu thoại OFF mà diễn viên không xuất hiện mặt trong cảnh đó.
+- "OFF_SCREEN": Các câu thoại OFF mà diễn viên KHÔNG xuất hiện mặt trong cảnh đó.
 - "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
 
-B. XỬ LÝ LINH HOẠT CÁC TRƯỜNG HỢP ĐẶC THÙ (RẤT QUAN TRỌNG):
-1. Tiếng động / phản ứng cơ thể (tiếng thở dài, khóc, cười, hét, ho...):
-  - Mặc định BỎ QUA nếu đó là phản ứng tự nhiên của diễn viên đang có mặt trong cảnh (vì mic hiện trường thu được trực tiếp).
-  - CHỈ note nếu nó là âm thanh cố ý tách riêng (không thấy mặt, tiếng vang chuyển cảnh, hoặc bắt buộc phải thu sạch riêng) và ghi rõ trong "note": "Kiểm tra lúc quay đã thu sạch chưa, nếu chưa mới thu bù OFF."
-2. Tiếng phát lại qua loa máy tính / loa điện thoại / TV / radio / podcast / livestream:
-  - Nếu rõ ràng là âm thanh phát lại lấy source từ một phân đoạn quay gốc khác trong kịch bản -> KHÔNG tạo item bắt thu OFF mới ở phân đoạn phát lại đó. Nếu thấy cần nhắc lấy source, hãy ghi rõ trong "note": "Âm thanh phát qua loa/màn hình — hậu kỳ ưu tiên lấy source từ phân đoạn quay gốc để chỉnh EQ/cắt ghép; chỉ thu OFF bổ sung nếu phân đoạn gốc không quay/không có thoại này."
-  - Nếu đó là đoạn âm thanh độc lập (không có phân đoạn gốc nào quay trực tiếp nội dung này) -> vẫn note bình thường để tổ âm thanh chuẩn bị.
-3. Diễn viên nói từ ngoài hình rồi ngay sau đó bước vào cảnh (nói vọng ngoài cổng, ngoài cửa, gọi từ xa rồi xuất hiện trong hình — kể cả khi kịch bản có ghi chữ "(OFF)"):
-  - TUYỆT ĐỐI BỎ QUA, KHÔNG tạo item OFF trong JSON trả về (vì diễn viên có mặt trực tiếp trong cảnh và sẽ thu trực tiếp tại set).
-
-C. CÁC TRƯỜNG HỢP KHÔNG NOTE OFF:
-- Thoại ngoài hình (kể cả có ghi "(OFF)") nhưng ngay sau đó nhân vật bước vào khung hình/xuất hiện trong cùng phân đoạn.
-- Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
-- Clip có quay hình trực tiếp (VD: clip-1).
-- Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
-- Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
+B. CÁC TRƯỜNG HỢP TUYỆT ĐỐI BỎ QUA (KHÔNG TẠO ITEM TRONG JSON):
+1. Tiếng động / phản ứng cơ thể tự nhiên của diễn viên (tiếng thở dài, khóc, cười, hét, ho, rên...) dù không ghi tên hay có ghi "vang lên".
+2. Tiếng phát lại qua loa máy tính / loa điện thoại / TV / radio / podcast / livestream / intro logo kênh (VD: tiếng TikTok, podcast của nhân vật) khi đó là âm thanh phát lại từ phân đoạn khác hoặc chỉ mang tính bối cảnh.
+3. Diễn viên nói từ ngoài hình rồi ngay sau đó bước vào cảnh (nói vọng ngoài cổng, ngoài cửa, gọi từ xa rồi xuất hiện trong hình — kể cả khi kịch bản có ghi chữ "(OFF)").
+4. Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
+5. Clip có quay hình trực tiếp (VD: clip-1).
+6. Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
+7. Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
 
 YÊU CẦU GOM NHÓM & CHÉP NGUYÊN VĂN:
 - CHỈ gom chung các dòng CÙNG MỘT NHÓM (ví dụ: nhiều bình luận liền nhau, hoặc chuỗi tin nhắn qua lại) trong cùng 1 phân đoạn [PĐ X] thành 1 item. Nếu trong cùng 1 phân đoạn có cả bình luận/tin nhắn LẪN một đoạn độc thoại/thoại OFF/chữ viết tay khác thì PHẢI tách thành các item riêng biệt, không được làm mất hoặc nuốt mất đoạn OFF còn lại.
 - Trong "lineOrDescription": PHẢI chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh. Không tóm tắt hay lược bỏ.
 - Trong "sceneNumber": CHỈ lấy đúng con số trong thẻ [PĐ X] có sẵn ở đầu dòng bối cảnh.
-- Nếu cụm phân đoạn này KHÔNG có đoạn OFF nào đáng lưu ý, trả về "offTracks": [].
+- Nếu cụm phân đoạn này KHÔNG có đoạn OFF nào thuộc mục A, trả về "offTracks": [].
 
 Trả về JSON theo schema:
 {
@@ -223,7 +214,7 @@ Trả về JSON theo schema:
       "character": "Tên nhân vật",
       "type": "READING_TEXT",
       "lineOrDescription": "Chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh.",
-      "note": "Ghi chú cụ thể, thực tế cho tổ âm thanh"
+      "note": "Ghi chú ngắn gọn loại OFF"
     }
   ]
 }
