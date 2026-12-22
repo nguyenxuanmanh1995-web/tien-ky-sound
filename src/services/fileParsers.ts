@@ -46,8 +46,7 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 
 /**
  * Reads word/document.xml directly via JSZip + native DOMParser so we preserve
- * exact Word paragraph styles (Heading1-6), auto-numbering (w:numPr / w:ilvl),
- * underline (<w:u>), and bold (<w:b>) without mammoth resetting <ol> counters.
+ * paragraph order and Word auto-numbering levels (w:ilvl) without mammoth resetting <ol> counters.
  */
 async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<string> {
   const zip = await JSZip.loadAsync(arrayBuffer);
@@ -76,16 +75,6 @@ async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<string> {
   const ignoreLineRegex =
     /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
 
-  const isMostlyUppercase = (text: string): boolean => {
-    const letters = text.replace(/[^a-zA-ZÀ-ỹ]/g, '');
-    if (letters.length < 4) return false;
-    const upper = letters.replace(
-      /[^A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/g,
-      ''
-    );
-    return upper.length / letters.length >= 0.65;
-  };
-
   for (const p of paragraphs) {
     const rawText = getWordParagraphText(p);
     if (!rawText) continue;
@@ -103,7 +92,6 @@ async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<string> {
     }
 
     const pPr = p.getElementsByTagName('w:pPr')[0];
-    const pStyleVal = pPr?.getElementsByTagName('w:pStyle')[0]?.getAttribute('w:val') || '';
     const numPr = pPr?.getElementsByTagName('w:numPr')[0];
     const ilvlVal = numPr?.getElementsByTagName('w:ilvl')[0]?.getAttribute('w:val');
 
@@ -113,13 +101,6 @@ async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<string> {
       continue;
     }
 
-    const isHeadingStyle =
-      /^(heading|title|subtitle)\s*[1-6]?$/i.test(pStyleVal) || /heading/i.test(pStyleVal);
-    const isTopLevelList = Boolean(numPr) && (!ilvlVal || ilvlVal === '0');
-    const hasUnderline = hasRunFormatting(p, 'w:u');
-    const hasBold = hasRunFormatting(p, 'w:b');
-    const hasUpper = isMostlyUppercase(rawText);
-
     const isIntExtHeading =
       intExtRegex.test(rawText) && (timeOfDayRegex.test(rawText) || /[\-\–\/]/.test(rawText));
     const isSpecialHeading = specialSceneRegex.test(rawText);
@@ -127,13 +108,7 @@ async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<string> {
       /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(rawText) && timeOfDayRegex.test(rawText);
     const isCumCanhHeading = /^(\d{1,3}\s*[\.\-\:\/]\s*)?c[uụ]m\s*c[aả]nh\b/i.test(rawText);
 
-    const hasSceneFormatting =
-      isHeadingStyle || isTopLevelList || hasUnderline || hasBold || hasUpper;
-
-    if (
-      (isIntExtHeading || isSpecialHeading || isNumberedWithTime || isCumCanhHeading) &&
-      hasSceneFormatting
-    ) {
+    if (isIntExtHeading || isSpecialHeading || isNumberedWithTime || isCumCanhHeading) {
       const numMatch = rawText.match(alreadyNumberedRegex);
       if (numMatch) {
         const existingNum = numMatch[2] || numMatch[3];
@@ -181,17 +156,6 @@ function getWordParagraphText(p: Element): string {
 
   walk(p);
   return parts.join('').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function hasRunFormatting(p: Element, tagName: 'w:u' | 'w:b'): boolean {
-  const tags = p.getElementsByTagName(tagName);
-  for (let i = 0; i < tags.length; i++) {
-    const val = tags[i].getAttribute('w:val');
-    if (val !== '0' && val !== 'false' && val !== 'none') {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
