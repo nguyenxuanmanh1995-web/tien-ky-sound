@@ -10,10 +10,17 @@ import {
   Trash2,
   Download,
   Upload,
+  CloudUpload,
+  CloudDownload,
+  Loader2,
 } from 'lucide-react';
 import type { AppDataState, AppSettings } from '../types';
 import { testGeminiConnection } from '../services/geminiService';
 import { exportBackupJson, parseBackupJson } from '../services/storage';
+import {
+  uploadBackupToDrive,
+  downloadBackupFromDrive,
+} from '../services/googleDriveService';
 
 interface SettingsTabProps {
   settings: AppSettings;
@@ -37,6 +44,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [driveLoading, setDriveLoading] = useState<'up' | 'down' | null>(null);
 
   const handleSaveKey = () => {
     onUpdateSettings({ ...settings, geminiApiKey: apiKeyInput.trim() });
@@ -98,6 +106,64 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         ok: false,
         msg: err instanceof Error ? err.message : 'File backup không hợp lệ.',
       });
+    }
+  };
+
+  const handleDriveUpload = async () => {
+    if (!fullState) {
+      setBackupMsg({ ok: false, msg: 'Chưa nối dữ liệu backup từ App.tsx.' });
+      return;
+    }
+    setDriveLoading('up');
+    setBackupMsg(null);
+    try {
+      await uploadBackupToDrive(fullState as unknown as Record<string, unknown>);
+      setBackupMsg({
+        ok: true,
+        msg: `Đã đẩy ${stats.projects} kịch bản, ${stats.schedules} lịch quay, ${stats.offTracks} đoạn Off lên Google Drive (tien_ky_sound_backup.json).`,
+      });
+    } catch (err) {
+      setBackupMsg({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Đẩy dữ liệu lên Google Drive thất bại.',
+      });
+    } finally {
+      setDriveLoading(null);
+    }
+  };
+
+  const handleDriveDownload = async () => {
+    if (!onRestoreState) {
+      setBackupMsg({ ok: false, msg: 'Chưa nối hàm khôi phục từ App.tsx.' });
+      return;
+    }
+    setDriveLoading('down');
+    setBackupMsg(null);
+    try {
+      const data = await downloadBackupFromDrive();
+      if (!data) {
+        setBackupMsg({
+          ok: false,
+          msg: 'Chưa tìm thấy file sao lưu (tien_ky_sound_backup.json) trên Google Drive của bạn. Hãy bấm "Đẩy lên Drive" từ máy đã có dữ liệu trước.',
+        });
+        return;
+      }
+      const restored = data as unknown as AppDataState;
+      onRestoreState(restored);
+      if (restored.settings?.geminiApiKey) {
+        setApiKeyInput(restored.settings.geminiApiKey);
+      }
+      setBackupMsg({
+        ok: true,
+        msg: `Đã đồng bộ từ Google Drive: ${restored.projects?.length ?? 0} kịch bản và ${restored.schedules?.length ?? 0} ngày lịch quay!`,
+      });
+    } catch (err) {
+      setBackupMsg({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Tải dữ liệu từ Google Drive thất bại.',
+      });
+    } finally {
+      setDriveLoading(null);
     }
   };
 
@@ -248,6 +314,38 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
+        <div className="rounded-xl bg-slate-950/80 border border-sky-900/60 p-3 space-y-2">
+          <p className="text-xs font-semibold text-sky-400">
+            Đồng bộ tự động qua Google Drive (PC &harr; Điện thoại)
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={handleDriveUpload}
+              disabled={driveLoading !== null}
+              className="rounded-xl bg-sky-600 hover:bg-sky-500 text-white py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+            >
+              {driveLoading === 'up' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CloudUpload className="w-4 h-4" />
+              )}
+              {driveLoading === 'up' ? 'Đang đẩy...' : 'Đẩy lên Drive'}
+            </button>
+            <button
+              onClick={handleDriveDownload}
+              disabled={driveLoading !== null}
+              className="rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-700/60 py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+            >
+              {driveLoading === 'down' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CloudDownload className="w-4 h-4" />
+              )}
+              {driveLoading === 'down' ? 'Đang kéo...' : 'Kéo về máy'}
+            </button>
+          </div>
+        </div>
+
         <input
           ref={restoreInputRef}
           type="file"
@@ -284,7 +382,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
 
         <p className="text-xs text-slate-400">
-          Toàn bộ dữ liệu được lưu offline trên máy. Bấm <strong>Xuất Backup JSON</strong> để lưu file lên Google Drive và nhập lại khi đổi sang máy tính hoặc điện thoại khác.
+          Dùng <strong>Đẩy lên Drive</strong> trên máy có dữ liệu chuẩn, sau đó sang thiết bị khác bấm <strong>Kéo về máy</strong> để đồng bộ ngay lập tức (đăng nhập bằng <code>nguyenxuanmanh1995@gmail.com</code>).
         </p>
 
         <button
