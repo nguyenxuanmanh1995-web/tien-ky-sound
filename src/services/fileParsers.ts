@@ -15,8 +15,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 
   if (name.endsWith('.docx')) {
     const arrayBuffer = await file.arrayBuffer();
-    const result = await mammoth.extractRawText({ arrayBuffer });
-    return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
+    const text = await extractDocxPreservingNumbers(arrayBuffer);
+    return { text: autoNumberScenes(normalizeWhitespace(text)) };
   }
 
   if (name.endsWith('.doc')) {
@@ -24,8 +24,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
     // Check if it's actually a .docx zip renamed to .doc
     const header = new Uint8Array(arrayBuffer.slice(0, 4));
     if (header[0] === 0x50 && header[1] === 0x4b) {
-      const result = await mammoth.extractRawText({ arrayBuffer });
-      return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
+      const text = await extractDocxPreservingNumbers(arrayBuffer);
+      return { text: autoNumberScenes(normalizeWhitespace(text)) };
     }
 
     const extracted = extractTextFromLegacyDoc(arrayBuffer);
@@ -45,9 +45,93 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 }
 
 /**
+ * Uses mammoth.convertToHtml instead of extractRawText so Word auto-numbered
+ * headings/lists (<ol><li>) preserve their exact scene numbers (1., 2., 3., ...).
+ */
+async function extractDocxPreservingNumbers(arrayBuffer: ArrayBuffer): Promise<string> {
+  const result = await mammoth.convertToHtml({ arrayBuffer });
+  const html = result.value;
+
+  if (typeof DOMParser === 'undefined') {
+    const fallback = await mammoth.extractRawText({ arrayBuffer });
+    return fallback.value;
+  }
+
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const lines: string[] = [];
+
+  const processNode = (node: Node, listPrefix?: string) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const t = (node.textContent || '').trim();
+      if (t) lines.push(listPrefix ? `${listPrefix} ${t}` : t);
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    const tag = el.tagName;
+
+    if (tag === 'OL') {
+      let idx = 1;
+      el.childNodes.forEach((child) => {
+        if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName === 'LI') {
+          const liEl = child as HTMLElement;
+          const ownText = getDirectTextExcludingNestedLists(liEl);
+          if (ownText) {
+            lines.push(`${idx}. ${ownText}`);
+          }
+          // Process nested lists (e.g. a., b., c. under a scene heading) without incrementing scene index
+          liEl.childNodes.forEach((nested) => {
+            if (nested.nodeType === Node.ELEMENT_NODE) {
+              const nTag = (nested as HTMLElement).tagName;
+              if (nTag === 'OL' || nTag === 'UL') {
+                processNode(nested);
+              }
+            }
+          });
+          idx += 1;
+        }
+      });
+      return;
+    }
+
+    if (tag === 'UL') {
+      el.childNodes.forEach((child) => {
+        if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName === 'LI') {
+          const t = (child.textContent || '').trim();
+          if (t) lines.push(`- ${t}`);
+        }
+      });
+      return;
+    }
+
+    const t = (el.textContent || '').trim();
+    if (t) {
+      lines.push(listPrefix ? `${listPrefix} ${t}` : t);
+    }
+  };
+
+  doc.body.childNodes.forEach((node) => processNode(node));
+  return lines.join('\n');
+}
+
+function getDirectTextExcludingNestedLists(el: HTMLElement): string {
+  const parts: string[] = [];
+  el.childNodes.forEach((child) => {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const tag = (child as HTMLElement).tagName;
+      if (tag === 'OL' || tag === 'UL') return;
+    }
+    const t = (child.textContent || '').trim();
+    if (t) parts.push(t);
+  });
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines.
- * Also normalizes already-numbered headings (like "1.1. RỪNG - NGÀY" or "PĐ 4") to have a [PĐ ...] tag
- * so geminiService.ts always splits chunks cleanly at every scene boundary.
+ * Also normalizes already-numbered headings (like "1.1. RỪNG - NGÀY", "12. (hồi tưởng)...", or "PĐ 4")
+ * to have a [PĐ ...] tag so geminiService.ts always splits chunks cleanly at every scene boundary.
  */
 function autoNumberScenes(text: string): string {
   const lines = text.split('\n');
@@ -60,11 +144,15 @@ function autoNumberScenes(text: string): string {
   const alreadyNumberedRegex =
     /^((?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)|(\d{1,3}(?:\.\d+)?[a-z]?)\s*[\.\-\:\/])/i;
 
+  // Sub-scene headings like "a. TỔNG THỂ:", "b. LỐI MÒN:", "c. ĐỊA ĐẠO:"
+  const subSceneLetterRegex = /^[a-z]\.\s+/i;
+
   // Match typical Vietnamese TV drama scene headings
   const intExtRegex = /\b(n[oộ]i|ngo[aạ]i)\b/i;
-  const timeOfDayRegex = /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)\b/i;
+  const timeOfDayRegex =
+    /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)\b/i;
   const specialSceneRegex =
-    /^\s*\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
+    /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
 
   // Ignore lines that are obviously dialogue/action descriptions or section markers
   const ignoreLineRegex =
@@ -73,9 +161,10 @@ function autoNumberScenes(text: string): string {
   const result = lines.map((line) => {
     const trimmed = line.trim();
     if (!trimmed) return line;
-    if (trimmed.length > 120) return line;
+    if (trimmed.length > 140) return line;
     if (hasBracketTagRegex.test(trimmed)) return line;
     if (ignoreLineRegex.test(trimmed)) return line;
+    if (subSceneLetterRegex.test(trimmed)) return line;
 
     // Tránh bắt nhầm câu thoại thường kết thúc bằng dấu hỏi/chấm than
     if (/[\?\!]$/.test(trimmed)) return line;
@@ -94,6 +183,10 @@ function autoNumberScenes(text: string): string {
       if (numMatch) {
         const existingNum = numMatch[2] || numMatch[3];
         if (existingNum) {
+          const parsedInt = parseInt(existingNum, 10);
+          if (!Number.isNaN(parsedInt)) {
+            sceneCounter = parsedInt;
+          }
           return `[PĐ ${existingNum}] ${trimmed}`;
         }
         return line;
@@ -137,7 +230,11 @@ function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
   const filtered = chunks.filter((chunk) => {
     const trimmed = chunk.trim();
     if (trimmed.length < 10) return false;
-    if (/^(Times New Roman|Calibri|Arial|Tahoma|Cambria|Normal|Heading|Microsoft|Root Entry|WordDocument)/i.test(trimmed)) {
+    if (
+      /^(Times New Roman|Calibri|Arial|Tahoma|Cambria|Normal|Heading|Microsoft|Root Entry|WordDocument)/i.test(
+        trimmed
+      )
+    ) {
       return false;
     }
     return /\s/.test(trimmed);
