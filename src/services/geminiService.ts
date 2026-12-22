@@ -95,7 +95,7 @@ async function callGemini(
       attempt < 2 &&
       (res.status === 503 || res.status === 429 || /high demand|overloaded|try again later/i.test(errMsg))
     ) {
-      await sleep(2500 * (attempt + 1));
+     await sleep(4500 * (attempt + 1));
       return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
     }
 
