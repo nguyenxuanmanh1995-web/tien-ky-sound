@@ -174,6 +174,7 @@ Hãy đọc toàn bộ kịch bản dưới đây (các dòng bối cảnh đã 
     - Cảnh ngoại ồn ào, đông quần chúng, nhạc nền lớn (như karaoke), hành động va chạm mạnh (tát, đập vỡ chai bia -> lưu ý limiter chống clipping).
 
 3. BỘ QUY TẮC LỌC ĐOẠN OFF (offTracks) CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
+Hãy rà soát LẦN LƯỢT từng phân đoạn từ PĐ 1 đến hết tập, KHÔNG ĐƯỢC bỏ sót bất kỳ chữ viết tay, tin nhắn, bình luận, note, điện thoại 1 chiều có thoại nào. Đặc biệt TUYỆT ĐỐI KHÔNG note OFF nếu nhân vật nói ngoài hình rồi bước vào khung hình ngay trong cảnh đó.
   A. BẮT BUỘC NOTE OFF:
     - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
     - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
@@ -201,7 +202,7 @@ Trả về JSON theo schema:
       "sceneNumber": "2",
       "character": "Tên nhân vật",
       "type": "READING_TEXT",
-      "lineOrDescription": "Đoạn thoại, tin nhắn, chữ viết tay hoặc mô tả ngắn",
+      "lineOrDescription": "Chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh. TUYỆT ĐỐI KHÔNG tóm tắt, KHÔNG viết lại hay lược bỏ bất kỳ dòng nào.",
       "note": "Ghi chú cụ thể cho tổ âm thanh"
     }
   ]
