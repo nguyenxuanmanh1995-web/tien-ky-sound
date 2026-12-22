@@ -17,7 +17,7 @@ const TYPE_META: Record<OffTrackType, { label: string; color: string; icon: Reac
     icon: <Phone className="w-3.5 h-3.5" />,
   },
   READING_TEXT: {
-    label: 'Đọc thư / Note / Nhật ký',
+    label: 'Chữ viết tay / Tin nhắn / Note',
     color: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
     icon: <BookOpen className="w-3.5 h-3.5" />,
   },
@@ -100,7 +100,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
               Quản lý Đoạn Off
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Theo dõi thoại ngoài hình, gọi điện 1 đầu, đọc thư/note, độc thoại để thu tại set hoặc thu sau.
+              Theo dõi chữ viết tay, tin nhắn, gọi điện 1 đầu, playback nguồn để thu tại set hoặc thu sau.
             </p>
           </div>
           <button
@@ -162,7 +162,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
-              placeholder="Số Phân đoạn (VD: 15)"
+              placeholder="Số Phân đoạn (VD: 8)"
               value={sceneNumber}
               onChange={(e) => setSceneNumber(e.target.value)}
               required
@@ -183,14 +183,14 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
             className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100"
           >
             <option value="PHONE_CALL">Gọi điện thoại (1 đầu)</option>
-            <option value="READING_TEXT">Đọc thư / Note / Nhật ký</option>
+            <option value="READING_TEXT">Chữ viết tay / Tin nhắn / Note</option>
             <option value="OFF_SCREEN">Diễn viên ngoài khung hình</option>
             <option value="MONOLOGUE_VO">Độc thoại / Voice-Over</option>
             <option value="AMBIENCE_SFX">Tiếng động / Room tone</option>
           </select>
 
           <textarea
-            placeholder="Nội dung thoại / mô tả đoạn cần thu off..."
+            placeholder="Nội dung thoại / tin nhắn phát sinh khi quay..."
             value={lineOrDescription}
             onChange={(e) => setLineOrDescription(e.target.value)}
             required
@@ -200,7 +200,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
 
           <input
             type="text"
-            placeholder="Lưu ý thêm (VD: Thu bù ngay sau khi cắt máy)"
+            placeholder="Lưu ý thêm (VD: Đạo diễn thêm thoại đầu dây bên kia)"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-amber-500"
@@ -272,6 +272,11 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
                       {meta.icon}
                       {meta.label}
                     </span>
+                    {item.isManual && (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-medium">
+                        Tự thêm
+                      </span>
+                    )}
                   </div>
                   <button
                     onClick={() => onDeleteOffTrack(item.id)}
