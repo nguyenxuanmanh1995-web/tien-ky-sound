@@ -26,7 +26,7 @@ function cleanSceneNumber(raw: unknown, fallback: string): string {
   const bracketMatch = text.match(/\[\s*p[dđ]\s*(\d+(?:\.\w+|\w)?)\s*\]/i);
   if (bracketMatch) return bracketMatch[1];
 
-  const tapPdMatch = text.match(/t[aậ]p\s*\d+\s*p[dđ]\s*\d+(?:\.\w+|\w)?/i);
+  const tapPdMatch = text.match(/t[aậ]p\s*\d+\s*p[dđ]\s*(\d+(?:\.\w+|\w)?)/i);
   if (tapPdMatch) return tapPdMatch[0].replace(/\s+/g, '');
 
   const pdMatch = text.match(/^(?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh)\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)\b/i);
@@ -62,8 +62,8 @@ async function callGemini(
   const body: Record<string, unknown> = {
     contents: [{ role: 'user', parts }],
     generationConfig: expectJson
-      ? { responseMimeType: 'application/json', temperature: 0.1 }
-      : { temperature: 0.2 },
+      ? { responseMimeType: 'application/json', temperature: 0 }
+      : { temperature: 0 },
   };
 
   let res: Response;
@@ -119,7 +119,7 @@ export async function testGeminiConnection(apiKey: string, modelName: string): P
   return reply.trim();
 }
 
-interface ParsedScriptAIResponse {
+interface ParsedScriptOnlyAIResponse {
   title: string;
   episodeName: string;
   summary: string;
@@ -135,6 +135,9 @@ interface ParsedScriptAIResponse {
     micNotes: string;
     soundWarnings: string[];
   }>;
+}
+
+interface ParsedOffTracksAIResponse {
   offTracks: Array<{
     sceneNumber: string;
     character: string;
@@ -142,6 +145,72 @@ interface ParsedScriptAIResponse {
     lineOrDescription: string;
     note: string;
   }>;
+}
+
+// LƯỢT 2 CHUYÊN BIỆT: Chỉ tập trung rà soát OFF từ đầu đến cuối tập
+async function extractOffTracksWithGemini(
+  apiKey: string,
+  modelName: string,
+  truncatedText: string,
+  fileName: string,
+  projectId: string
+): Promise<OffTrackItem[]> {
+  const offPrompt = `Bạn là một Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp.
+Nhiệm vụ DUY NHẤT của bạn là đọc LẦN LƯỢT từ phân đoạn [PĐ 1] đến hết tập trong kịch bản dưới đây và trích xuất TẤT CẢ các đoạn OFF cần thu/lưu ý.
+
+BỘ QUY TẮC LỌC ĐOẠN OFF CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
+A. BẮT BUỘC NOTE OFF:
+  - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
+  - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và TẤT CẢ các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
+  - "PHONE_CALL": Chỉ note OFF cho cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
+  - "OFF_SCREEN": Các câu thoại OFF thực sự không xuất hiện mặt diễn viên trong cảnh và không lấy từ phân đoạn quay khác.
+  - "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
+B. NOTE NGƯỢC VỀ PHÂN ĐOẠN GỐC (KHÔNG tách OFF ở phân đoạn phát lại):
+  - Nếu một phân đoạn phát lại tiếng qua loa máy tính/điện thoại/intro lấy source từ một phân đoạn quay trước/sau (VD: PĐ 4 phát tiếng loa podcast lấy từ PĐ 3; PĐ 13 phát câu OFF intro lấy từ PĐ 14), hãy đặt sceneNumber là PHÂN ĐOẠN GỐC (PĐ 3 / PĐ 14) và ghi rõ trong "note": "Lưu ý quay sạch đoạn thoại dùng cho PĐ [X] để hậu kỳ lấy source chỉnh EQ/cắt ghép."
+C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỎ QUA):
+  - Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
+  - Clip có quay hình trực tiếp (VD: clip-1).
+  - Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
+  - Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
+  - Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (ví dụ: nói vọng từ ngoài vào rồi bước vào phòng -> diễn viên sẽ tự thoại lúc quay trực tiếp, KHÔNG phải đoạn OFF).
+
+YÊU CẦU ĐẶC BIỆT:
+- Không được bỏ sót bất kỳ dòng bình luận, tin nhắn, chữ viết tay nào.
+- Trong "lineOrDescription": PHẢI chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh. TUYỆT ĐỐI KHÔNG tóm tắt, KHÔNG viết lại hay lược bỏ bất kỳ dòng nào.
+- Trong "sceneNumber": CHỈ lấy đúng con số trong thẻ [PĐ X] có sẵn ở đầu dòng bối cảnh.
+
+Trả về JSON theo schema:
+{
+  "offTracks": [
+    {
+      "sceneNumber": "3",
+      "character": "Tên nhân vật",
+      "type": "READING_TEXT",
+      "lineOrDescription": "Chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh.",
+      "note": "Ghi chú cụ thể cho tổ âm thanh"
+    }
+  ]
+}
+
+NỘI DUNG KỊCH BẢN (${fileName}):
+"""
+${truncatedText}
+"""`;
+
+  const rawOffJson = await callGemini(apiKey, modelName, [{ text: offPrompt }], true);
+  const parsedOff = JSON.parse(rawOffJson) as ParsedOffTracksAIResponse;
+
+  return (parsedOff.offTracks || []).map((o, idx) => ({
+    id: `${projectId}_off_${idx}_${Date.now()}`,
+    projectId,
+    sceneNumber: cleanSceneNumber(o.sceneNumber, '?'),
+    character: o.character || 'Không rõ',
+    type: o.type || 'OFF_SCREEN',
+    lineOrDescription: o.lineOrDescription || '',
+    note: o.note || '',
+    status: 'pending',
+    createdAt: Date.now(),
+  }));
 }
 
 export async function analyzeScriptWithGemini(
@@ -153,7 +222,8 @@ export async function analyzeScriptWithGemini(
 ): Promise<{ project: ScriptProject; offTracks: OffTrackItem[] }> {
   const truncatedText = scriptText.slice(0, 350000);
 
-  const prompt = `Bạn là một Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp cho phim truyền hình Việt Nam.
+  // LƯỢT 1: Chỉ tách cấu trúc phim & từng phân đoạn (scenes)
+  const scriptPrompt = `Bạn là một Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp cho phim truyền hình Việt Nam.
 Hãy đọc toàn bộ kịch bản dưới đây (các dòng bối cảnh đã được gắn sẵn mã [PĐ X]) và trả về JSON chính xác:
 
 1. Tóm tắt kịch bản tổng quan và các lưu ý âm thanh chung cho cả tập/phim.
@@ -173,39 +243,13 @@ Hãy đọc toàn bộ kịch bản dưới đây (các dòng bối cảnh đã 
     - Cảnh ĐỔ NƯỚC / TẠT NƯỚC / TÉ NƯỚC vào người diễn viên (nguy cơ hỏng bộ phát).
     - Cảnh ngoại ồn ào, đông quần chúng, nhạc nền lớn (như karaoke), hành động va chạm mạnh (tát, đập vỡ chai bia -> lưu ý limiter chống clipping).
 
-3. BỘ QUY TẮC LỌC ĐOẠN OFF (offTracks) CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
-Hãy rà soát LẦN LƯỢT từng phân đoạn từ PĐ 1 đến hết tập, KHÔNG ĐƯỢC bỏ sót bất kỳ chữ viết tay, tin nhắn, bình luận, note, điện thoại 1 chiều có thoại nào. Đặc biệt TUYỆT ĐỐI KHÔNG note OFF nếu nhân vật nói ngoài hình rồi bước vào khung hình ngay trong cảnh đó.
-  A. BẮT BUỘC NOTE OFF:
-    - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
-    - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
-    - "PHONE_CALL": Chỉ note OFF cho cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
-    - "OFF_SCREEN": Các câu thoại OFF thực sự không xuất hiện mặt diễn viên trong cảnh và không lấy từ phân đoạn quay khác.
-    - "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
-  B. NOTE NGƯỢC VỀ PHÂN ĐOẠN GỐC (KHÔNG tách OFF ở phân đoạn phát lại):
-    - Nếu một phân đoạn phát lại tiếng qua loa máy tính/điện thoại/intro lấy source từ một phân đoạn quay trước/sau (VD: PĐ 4 phát tiếng loa podcast lấy từ PĐ 3; PĐ 13 phát câu OFF intro lấy từ PĐ 14), hãy đặt sceneNumber là PHÂN ĐOẠN GỐC (PĐ 3 / PĐ 14) và ghi rõ trong "note": "Lưu ý quay sạch đoạn thoại dùng cho PĐ [X] để hậu kỳ lấy source chỉnh EQ/cắt ghép."
-  C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỎ QUA):
-    - Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
-    - Clip có quay hình trực tiếp (VD: clip-1).
-    - Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
-    - Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
-    - Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (vì khi quay diễn viên sẽ tự thoại lúc ngoài hình).
-
 Trả về JSON theo schema:
 {
   "title": "Tên phim",
   "episodeName": "Tập số mấy hoặc tên file",
   "summary": "Tóm tắt nội dung kịch bản",
   "overallSoundNotes": ["Lưu ý 1", "Lưu ý 2"],
-  "scenes": [ ... ],
-  "offTracks": [
-    {
-      "sceneNumber": "2",
-      "character": "Tên nhân vật",
-      "type": "READING_TEXT",
-      "lineOrDescription": "Chép NGUYÊN VĂN đầy đủ từng chữ, từng dòng bình luận/tin nhắn/chữ viết tay/thoại trong cảnh. TUYỆT ĐỐI KHÔNG tóm tắt, KHÔNG viết lại hay lược bỏ bất kỳ dòng nào.",
-      "note": "Ghi chú cụ thể cho tổ âm thanh"
-    }
-  ]
+  "scenes": [ ... ]
 }
 
 NỘI DUNG KỊCH BẢN (${fileName}):
@@ -213,8 +257,8 @@ NỘI DUNG KỊCH BẢN (${fileName}):
 ${truncatedText}
 """`;
 
-  const rawJson = await callGemini(apiKey, modelName, [{ text: prompt }], true);
-  const parsed = JSON.parse(rawJson) as ParsedScriptAIResponse;
+  const rawJson = await callGemini(apiKey, modelName, [{ text: scriptPrompt }], true);
+  const parsed = JSON.parse(rawJson) as ParsedScriptOnlyAIResponse;
   const projectId = `proj_${Date.now()}`;
 
   const scenes: Scene[] = (parsed.scenes || []).map((s, idx) => {
@@ -247,17 +291,14 @@ ${truncatedText}
     createdAt: Date.now(),
   };
 
-  const offTracks: OffTrackItem[] = (parsed.offTracks || []).map((o, idx) => ({
-    id: `${projectId}_off_${idx}_${Date.now()}`,
-    projectId,
-    sceneNumber: cleanSceneNumber(o.sceneNumber, '?'),
-    character: o.character || 'Không rõ',
-    type: o.type || 'OFF_SCREEN',
-    lineOrDescription: o.lineOrDescription || '',
-    note: o.note || '',
-    status: 'pending',
-    createdAt: Date.now(),
-  }));
+  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF
+  const offTracks = await extractOffTracksWithGemini(
+    apiKey,
+    modelName,
+    truncatedText,
+    fileName,
+    projectId
+  );
 
   return { project, offTracks };
 }
