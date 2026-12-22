@@ -22,18 +22,19 @@ function cleanSceneNumber(raw: unknown, fallback: string): string {
   const text = String(raw ?? '').trim();
   if (!text) return fallback;
 
-  // Nếu có dạng "tập1pd4", "tập4pd5.a", "pd 12a", "phân đoạn 3.b"... thì giữ đúng mã đó
+  // Bóc số từ dạng "[PĐ 4]", "PĐ 4.a", "tập1pd4"
+  const bracketMatch = text.match(/\[\s*p[dđ]\s*(\d+(?:\.\w+|\w)?)\s*\]/i);
+  if (bracketMatch) return bracketMatch[1];
+
   const tapPdMatch = text.match(/t[aậ]p\s*\d+\s*p[dđ]\s*\d+(?:\.\w+|\w)?/i);
   if (tapPdMatch) return tapPdMatch[0].replace(/\s+/g, '');
 
   const pdMatch = text.match(/^(?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh)\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)\b/i);
   if (pdMatch) return pdMatch[1];
 
-  // Nếu đầu chuỗi là số phân đoạn (VD: "4.a - Khu tập thể Nam Cư"), chỉ cắt lấy "4.a"
   const leadingNum = text.match(/^(\d+(?:\.\w+|\w)?)\b/);
   if (leadingNum && text.length > 10) return leadingNum[1];
 
-  // Nếu AI vẫn trả về cả tên bối cảnh dài không có số, dùng số thứ tự fallback
   if (text.length > 20 || /\b(n[oộ]i|ngo[aạ]i|ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u)\b/i.test(text)) {
     return fallback;
   }
@@ -61,7 +62,7 @@ async function callGemini(
   const body: Record<string, unknown> = {
     contents: [{ role: 'user', parts }],
     generationConfig: expectJson
-      ? { responseMimeType: 'application/json', temperature: 0.15 }
+      ? { responseMimeType: 'application/json', temperature: 0.1 }
       : { temperature: 0.2 },
   };
 
@@ -83,7 +84,6 @@ async function callGemini(
   if (!res.ok || data.error) {
     const errMsg = data.error?.message || `Lỗi kết nối Gemini (${res.status})`;
 
-    // Tự động chuyển về model dự phòng nếu model hiện tại không khả dụng
     if (
       targetModel !== FALLBACK_MODEL &&
       /no longer available|not found|deprecated/i.test(errMsg)
@@ -91,7 +91,6 @@ async function callGemini(
       return callGemini(cleanKey, FALLBACK_MODEL, parts, expectJson, 0);
     }
 
-    // Tự động thử lại tối đa 2 lần nếu máy chủ báo quá tải (high demand / 503 / 429)
     if (
       attempt < 2 &&
       (res.status === 503 || res.status === 429 || /high demand|overloaded|try again later/i.test(errMsg))
@@ -155,29 +154,39 @@ export async function analyzeScriptWithGemini(
   const truncatedText = scriptText.slice(0, 350000);
 
   const prompt = `Bạn là một Đạo diễn Âm thanh Tiền kỳ (Production Sound Mixer) chuyên nghiệp cho phim truyền hình Việt Nam.
-Hãy đọc toàn bộ kịch bản dưới đây và trả về JSON chính xác theo cấu trúc sau để tổ âm thanh chuẩn bị tiền kỳ:
+Hãy đọc toàn bộ kịch bản dưới đây (các dòng bối cảnh đã được gắn sẵn mã [PĐ X]) và trả về JSON chính xác:
 
 1. Tóm tắt kịch bản tổng quan và các lưu ý âm thanh chung cho cả tập/phim.
 2. Tách chi tiết TỪNG PHÂN ĐOẠN (Scene):
-  - sceneNumber: CHỈ ghi đúng số phân đoạn và ký hiệu phụ (VD: "1", "2", "4.a", "tập1pd4", "tập4pd5.a", "12A"). Nếu kịch bản không ghi số phân đoạn, tự đánh số thứ tự tăng dần "1", "2", "3"... TUYỆT ĐỐI KHÔNG ghi tên địa điểm, bối cảnh, NỘI/NGOẠI, NGÀY/ĐÊM vào trường sceneNumber.
-  - heading: Tiêu đề cảnh / bối cảnh đầy đủ (VD: "KHU TẬP THỂ NAM CƯ. NỘI / NGOẠI. ĐÊM").
+  - sceneNumber: CHỈ lấy đúng con số trong thẻ [PĐ X] có sẵn ở đầu dòng bối cảnh (VD: thấy "[PĐ 4]" thì ghi "4", thấy "tập4pd5.a" thì giữ nguyên "tập4pd5.a"). TUYỆT ĐỐI KHÔNG tự đếm lại, KHÔNG ghi địa điểm, NỘI/NGOẠI, NGÀY/ĐÊM vào sceneNumber.
+  - heading: Tiêu đề cảnh / bối cảnh đầy đủ (bỏ phần "[PĐ X]" ở đầu).
   - locationType: "NỘI", "NGOẠI", hoặc "NỘI/NGOẠI".
   - timeOfDay: "NGÀY", "ĐÊM", "CHIỀU"...
   - summary: Tóm tắt ngắn gọn nội dung cảnh (1-2 câu).
   - characters: Danh sách tên các nhân vật CÓ THOẠI trong cảnh.
   - estimatedMics: Số lượng mic tối thiểu cần dùng (đếm đúng số nhân vật có thoại trong cảnh, tối thiểu 1 nếu có thoại).
   - micNotes: Gợi ý bố trí mic (VD: "Cần 6 mic cài + 1 boom", "Vượt ngưỡng ${highMicThreshold} mic của đoàn!").
-  - soundWarnings: Mảng các cảnh báo âm thanh tiền kỳ cụ thể. BẮT BUỘC kiểm tra và ghi rõ nếu có:
+  - soundWarnings: Mảng các cảnh báo âm thanh tiền kỳ cụ thể:
     - Cảnh MƯA có thoại trực tiếp (nguy cơ ướt mic cài / tiếng mưa át thoại).
     - Cảnh diễn viên KHÔNG MẶC ÁO / trang phục hở không có điểm cài mic.
     - Cảnh ĐỔ NƯỚC / TẠT NƯỚC / TÉ NƯỚC vào người diễn viên (nguy cơ hỏng bộ phát).
-    - Cảnh ngoại ồn ào, đông quần chúng, hành động va chạm mạnh, không gian vang.
-3. Phát hiện TẤT CẢ CÁC ĐOẠN OFF (offTracks) cần lưu ý thu bù hoặc thu sau theo đúng 5 nhóm:
-  - "OFF_SCREEN": Diễn viên nói khi không có trong hình / nói từ ngoài khung hình.
-  - "PHONE_CALL": Cảnh gọi điện thoại. Ghi rõ trong "note": "Gọi điện thoại: Nếu quay 2 đầu thì đủ, chỉ quay 1 đầu thì đầu bên kia phải thu OFF".
-  - "READING_TEXT": Nhân vật đọc note, nhật ký, thư, tin nhắn, bài báo. Ghi rõ trong "note": "Đọc nhật ký/note/tin nhắn: Cần lưu ý thu OFF".
-  - "MONOLOGUE_VO": Nhân vật độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
-  - "AMBIENCE_SFX": Tiếng động hoặc không gian đặc biệt cần thu riêng (wild track / room tone).
+    - Cảnh ngoại ồn ào, đông quần chúng, nhạc nền lớn (như karaoke), hành động va chạm mạnh (tát, đập vỡ chai bia -> lưu ý limiter chống clipping).
+
+3. BỘ QUY TẮC LỌC ĐOẠN OFF (offTracks) CHUẨN HIỆN TRƯỜNG — BẮT BUỘC TUÂN THỦ:
+  A. BẮT BUỘC NOTE OFF:
+    - "READING_TEXT": Chữ viết tay, nhật ký, thư, note, lời đề tặng sách của nhân vật hiển thị trên hình (kể cả khi kịch bản không ghi chữ "OFF" hay "đọc").
+    - "READING_TEXT": Tin nhắn qua lại giữa các nhân vật (SMS/chat/inbox) và các bình luận (comment) cận cảnh trên màn hình điện thoại/iPad cần lồng tiếng VO.
+    - "PHONE_CALL": Chỉ note OFF cho cuộc gọi điện thoại 1 CHIỀU (chỉ quay 1 bối cảnh và có ghi thoại/nội dung đầu dây bên kia cần thu).
+    - "OFF_SCREEN": Các câu thoại OFF thực sự không xuất hiện mặt diễn viên trong cảnh và không lấy từ phân đoạn quay khác.
+    - "MONOLOGUE_VO": Độc thoại nội tâm / suy nghĩ / voice-over cần thu off.
+  B. NOTE NGƯỢC VỀ PHÂN ĐOẠN GỐC (KHÔNG tách OFF ở phân đoạn phát lại):
+    - Nếu một phân đoạn phát lại tiếng qua loa máy tính/điện thoại/intro lấy source từ một phân đoạn quay trước/sau (VD: PĐ 4 phát tiếng loa podcast lấy từ PĐ 3; PĐ 13 phát câu OFF intro lấy từ PĐ 14), hãy đặt sceneNumber là PHÂN ĐOẠN GỐC (PĐ 3 / PĐ 14) và ghi rõ trong "note": "Lưu ý quay sạch đoạn thoại dùng cho PĐ [X] để hậu kỳ lấy source chỉnh EQ/cắt ghép."
+  C. TUYỆT ĐỐI KHÔNG NOTE OFF (BỎ QUA):
+    - Cảnh Hồi tưởng / Flashback có quay hình trực tiếp.
+    - Clip có quay hình trực tiếp (VD: clip-1).
+    - Điện thoại 2 chiều có ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
+    - Cuộc gọi điện thoại KHÔNG ghi thoại của đầu dây bên kia (VD: chỉ ghi "Bên kia nói gì đó...").
+    - Thoại ngoài hình nhưng diễn viên CÓ xuất hiện bước vào hình ngay trong cảnh đó (vì khi quay diễn viên sẽ tự thoại lúc ngoài hình).
 
 Trả về JSON theo schema:
 {
@@ -188,10 +197,10 @@ Trả về JSON theo schema:
   "scenes": [ ... ],
   "offTracks": [
     {
-      "sceneNumber": "tập1pd12",
+      "sceneNumber": "2",
       "character": "Tên nhân vật",
-      "type": "PHONE_CALL",
-      "lineOrDescription": "Đoạn thoại hoặc mô tả ngắn",
+      "type": "READING_TEXT",
+      "lineOrDescription": "Đoạn thoại, tin nhắn, chữ viết tay hoặc mô tả ngắn",
       "note": "Ghi chú cụ thể cho tổ âm thanh"
     }
   ]
@@ -212,7 +221,7 @@ ${truncatedText}
     return {
       id: `${projectId}_sc_${idx}`,
       sceneNumber: cleanNum,
-      heading: s.heading || `Phân đoạn ${cleanNum}`,
+      heading: (s.heading || `Phân đoạn ${cleanNum}`).replace(/^\[\s*PĐ\s*\w+\s*\]\s*/i, ''),
       locationType: s.locationType || 'NỘI',
       timeOfDay: s.timeOfDay || 'NGÀY',
       summary: s.summary || '',
