@@ -46,8 +46,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 
 /**
  * Uses mammoth.convertToHtml to inspect formatting (<u> underline, <strong>/<b> bold,
- * <h1>-<h4> headings, uppercase) so real scene headings are reliably distinguished from
- * normal action/description lines — without trusting Word's broken <ol> restart numbering.
+ * <h1>-<h4> headings, <li> auto-numbered lists, uppercase) so real scene headings are reliably
+ * distinguished from normal action/description lines — without trusting Word's broken <ol> restart numbering.
  */
 async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<string> {
   // Keep underline tags visible in HTML output
@@ -56,7 +56,7 @@ async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<str
     {
       styleMap: [
         'u => u',
-        "b => strong",
+        'b => strong',
       ],
     }
   );
@@ -86,7 +86,10 @@ async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<str
   const isMostlyUppercase = (text: string): boolean => {
     const letters = text.replace(/[^a-zA-ZÀ-ỹ]/g, '');
     if (letters.length < 4) return false;
-    const upper = letters.replace(/[^A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/g, '');
+    const upper = letters.replace(
+      /[^A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/g,
+      ''
+    );
     return upper.length / letters.length >= 0.65;
   };
 
@@ -105,8 +108,15 @@ async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<str
       return;
     }
 
+    // Chặn các câu mô tả hành động hay bị nhầm thành phân đoạn mới
+    if (/^(cận\s*cảnh|cảnh\s*tiếp|một\s*chút|trong\s*phòng)/i.test(rawText)) {
+      lines.push(rawText);
+      return;
+    }
+
     const tag = el.tagName;
     const isHeadingTag = /^H[1-6]$/.test(tag);
+    const isListItem = tag === 'LI';
     const hasUnderline = el.querySelector('u') !== null;
     const hasBold = el.querySelector('strong, b') !== null;
     const hasUpper = isMostlyUppercase(rawText);
@@ -117,8 +127,8 @@ async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<str
     const isNumberedWithTime =
       /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(rawText) && timeOfDayRegex.test(rawText);
 
-    // Must match scene content AND have at least one formatting clue (underline, heading, bold, or uppercase)
-    const hasSceneFormatting = isHeadingTag || hasUnderline || hasBold || hasUpper;
+    // Chấp nhận Heading, danh sách đánh số (<li>), gạch chân, in đậm hoặc viết hoa
+    const hasSceneFormatting = isHeadingTag || isListItem || hasUnderline || hasBold || hasUpper;
 
     if ((isIntExtHeading || isSpecialHeading || isNumberedWithTime) && hasSceneFormatting) {
       // Only trust explicit script numbers like "1.1.", "12.", "PĐ 4" if NOT coming from Word <ol><li>
