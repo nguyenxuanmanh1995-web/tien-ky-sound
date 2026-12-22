@@ -15,8 +15,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 
   if (name.endsWith('.docx')) {
     const arrayBuffer = await file.arrayBuffer();
-    const result = await mammoth.extractRawText({ arrayBuffer });
-    return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
+    const text = await extractDocxUsingFormatting(arrayBuffer);
+    return { text: normalizeWhitespace(text) };
   }
 
   if (name.endsWith('.doc')) {
@@ -24,8 +24,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
     // Check if it's actually a .docx zip renamed to .doc
     const header = new Uint8Array(arrayBuffer.slice(0, 4));
     if (header[0] === 0x50 && header[1] === 0x4b) {
-      const result = await mammoth.extractRawText({ arrayBuffer });
-      return { text: autoNumberScenes(normalizeWhitespace(result.value)) };
+      const text = await extractDocxUsingFormatting(arrayBuffer);
+      return { text: normalizeWhitespace(text) };
     }
 
     const extracted = extractTextFromLegacyDoc(arrayBuffer);
@@ -45,32 +45,154 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 }
 
 /**
- * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines.
- * Also normalizes already-numbered headings (like "1.1. RỪNG - NGÀY", "12. (hồi tưởng)...", or "PĐ 4")
- * to have a [PĐ ...] tag so geminiService.ts always splits chunks cleanly at every scene boundary.
+ * Uses mammoth.convertToHtml to inspect formatting (<u> underline, <strong>/<b> bold,
+ * <h1>-<h4> headings, uppercase) so real scene headings are reliably distinguished from
+ * normal action/description lines — without trusting Word's broken <ol> restart numbering.
  */
-function autoNumberScenes(text: string): string {
-  const lines = text.split('\n');
+async function extractDocxUsingFormatting(arrayBuffer: ArrayBuffer): Promise<string> {
+  // Keep underline tags visible in HTML output
+  const result = await mammoth.convertToHtml(
+    { arrayBuffer },
+    {
+      styleMap: [
+        'u => u',
+        "b => strong",
+      ],
+    }
+  );
+  const html = result.value;
+
+  if (typeof DOMParser === 'undefined') {
+    const fallback = await mammoth.extractRawText({ arrayBuffer });
+    return autoNumberScenes(normalizeWhitespace(fallback.value));
+  }
+
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const lines: string[] = [];
   let sceneCounter = 0;
 
-  // Already has [PĐ X] tag
   const hasBracketTagRegex = /^\[\s*p[dđ]\s*[^\]]+\]/i;
-
-  // Already numbered in script: "1.", "1.1.", "PĐ 2", "tập4pd5.a"
   const alreadyNumberedRegex =
     /^((?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)|(\d{1,3}(?:\.\d+)?[a-z]?)\s*[\.\-\:\/])/i;
-
-  // Sub-scene headings like "a. TỔNG THỂ:", "b. LỐI MÒN:", "c. ĐỊA ĐẠO:"
   const subSceneLetterRegex = /^[a-z]\.\s+/i;
-
-  // Match typical Vietnamese TV drama scene headings
   const intExtRegex = /\b(n[oộ]i|ngo[aạ]i)\b/i;
   const timeOfDayRegex =
     /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)\b/i;
   const specialSceneRegex =
     /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
+  const ignoreLineRegex =
+    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
 
-  // Ignore lines that are obviously dialogue/action descriptions or section markers
+  const isMostlyUppercase = (text: string): boolean => {
+    const letters = text.replace(/[^a-zA-ZÀ-ỹ]/g, '');
+    if (letters.length < 4) return false;
+    const upper = letters.replace(/[^A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/g, '');
+    return upper.length / letters.length >= 0.65;
+  };
+
+  const evaluateBlock = (el: HTMLElement) => {
+    const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!rawText) return;
+
+    if (
+      rawText.length > 140 ||
+      hasBracketTagRegex.test(rawText) ||
+      ignoreLineRegex.test(rawText) ||
+      subSceneLetterRegex.test(rawText) ||
+      /[\?\!]$/.test(rawText)
+    ) {
+      lines.push(rawText);
+      return;
+    }
+
+    const tag = el.tagName;
+    const isHeadingTag = /^H[1-6]$/.test(tag);
+    const hasUnderline = el.querySelector('u') !== null;
+    const hasBold = el.querySelector('strong, b') !== null;
+    const hasUpper = isMostlyUppercase(rawText);
+
+    const isIntExtHeading =
+      intExtRegex.test(rawText) && (timeOfDayRegex.test(rawText) || /[\-\–\/]/.test(rawText));
+    const isSpecialHeading = specialSceneRegex.test(rawText);
+    const isNumberedWithTime =
+      /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(rawText) && timeOfDayRegex.test(rawText);
+
+    // Must match scene content AND have at least one formatting clue (underline, heading, bold, or uppercase)
+    const hasSceneFormatting = isHeadingTag || hasUnderline || hasBold || hasUpper;
+
+    if ((isIntExtHeading || isSpecialHeading || isNumberedWithTime) && hasSceneFormatting) {
+      // Only trust explicit script numbers like "1.1.", "12.", "PĐ 4" if NOT coming from Word <ol><li>
+      const fromWordAutoList = tag === 'LI';
+      const numMatch = !fromWordAutoList ? rawText.match(alreadyNumberedRegex) : null;
+      if (numMatch) {
+        const existingNum = numMatch[2] || numMatch[3];
+        if (existingNum) {
+          const parsedInt = parseInt(existingNum, 10);
+          if (!Number.isNaN(parsedInt)) {
+            sceneCounter = parsedInt;
+          }
+          lines.push(`[PĐ ${existingNum}] ${rawText}`);
+          return;
+        }
+      }
+      sceneCounter += 1;
+      lines.push(`[PĐ ${sceneCounter}] ${rawText}`);
+      return;
+    }
+
+    lines.push(rawText);
+  };
+
+  const walk = (node: Node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    const tag = el.tagName;
+
+    if (tag === 'OL' || tag === 'UL') {
+      el.childNodes.forEach((child) => {
+        if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName === 'LI') {
+          const li = child as HTMLElement;
+          // Evaluate direct text of <li>, excluding nested sub-lists
+          const clone = li.cloneNode(true) as HTMLElement;
+          clone.querySelectorAll('ol, ul').forEach((n) => n.remove());
+          evaluateBlock(clone);
+          // Process nested lists separately
+          li.childNodes.forEach((nested) => {
+            if (nested.nodeType === Node.ELEMENT_NODE) {
+              const nTag = (nested as HTMLElement).tagName;
+              if (nTag === 'OL' || nTag === 'UL') {
+                walk(nested);
+              }
+            }
+          });
+        }
+      });
+      return;
+    }
+
+    evaluateBlock(el);
+  };
+
+  doc.body.childNodes.forEach((node) => walk(node));
+  return lines.join('\n');
+}
+
+/**
+ * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines (used for plain .txt / legacy .doc).
+ */
+function autoNumberScenes(text: string): string {
+  const lines = text.split('\n');
+  let sceneCounter = 0;
+
+  const hasBracketTagRegex = /^\[\s*p[dđ]\s*[^\]]+\]/i;
+  const alreadyNumberedRegex =
+    /^((?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)|(\d{1,3}(?:\.\d+)?[a-z]?)\s*[\.\-\:\/])/i;
+  const subSceneLetterRegex = /^[a-z]\.\s+/i;
+  const intExtRegex = /\b(n[oộ]i|ngo[aạ]i)\b/i;
+  const timeOfDayRegex =
+    /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)\b/i;
+  const specialSceneRegex =
+    /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
   const ignoreLineRegex =
     /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
 
@@ -81,16 +203,11 @@ function autoNumberScenes(text: string): string {
     if (hasBracketTagRegex.test(trimmed)) return line;
     if (ignoreLineRegex.test(trimmed)) return line;
     if (subSceneLetterRegex.test(trimmed)) return line;
-
-    // Tránh bắt nhầm câu thoại thường kết thúc bằng dấu hỏi/chấm than
     if (/[\?\!]$/.test(trimmed)) return line;
 
     const isIntExtHeading =
-      intExtRegex.test(trimmed) &&
-      (timeOfDayRegex.test(trimmed) || /[\-\–\/]/.test(trimmed));
+      intExtRegex.test(trimmed) && (timeOfDayRegex.test(trimmed) || /[\-\–\/]/.test(trimmed));
     const isSpecialHeading = specialSceneRegex.test(trimmed);
-
-    // Dạng "1.1. Rừng / Một ngôi nhà vùng biên. Ngày."
     const isNumberedWithTime =
       /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(trimmed) && timeOfDayRegex.test(trimmed);
 
@@ -117,15 +234,10 @@ function autoNumberScenes(text: string): string {
   return result.join('\n');
 }
 
-/**
- * Best-effort extractor for legacy Word 97-2003 (.doc) binary files.
- * Looks for UTF-16LE Vietnamese/Latin text runs and clean ASCII/CP1258 runs.
- */
 function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const chunks: string[] = [];
 
-  // 1. Scan for UTF-16LE runs (Word stores Unicode Vietnamese as UTF-16LE)
   let currentRun = '';
   for (let i = 0; i + 1 < bytes.length; i += 2) {
     const code = bytes[i] | (bytes[i + 1] << 8);
@@ -142,7 +254,6 @@ function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
     chunks.push(currentRun);
   }
 
-  // Filter out Word metadata/font names
   const filtered = chunks.filter((chunk) => {
     const trimmed = chunk.trim();
     if (trimmed.length < 10) return false;
@@ -160,7 +271,6 @@ function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
     return normalizeWhitespace(filtered.join('\n'));
   }
 
-  // 2. Fallback: scan 1-byte ASCII/Latin runs
   let asciiRun = '';
   const asciiChunks: string[] = [];
   for (let i = 0; i < bytes.length; i++) {
@@ -180,10 +290,8 @@ function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
 function isValidTextCharCode(code: number): boolean {
   if (code === 0x000a || code === 0x000d || code === 0x0009) return true;
   if (code >= 0x0020 && code <= 0x007e) return true;
-  // Latin-1 Supplement & Latin Extended-A/B & Latin Extended Additional (Vietnamese)
   if (code >= 0x00c0 && code <= 0x024f) return true;
   if (code >= 0x1e00 && code <= 0x1eff) return true;
-  // Common punctuation (quotes, dashes, ellipsis)
   if (code >= 0x2010 && code <= 0x2027) return true;
   return false;
 }
@@ -196,9 +304,6 @@ function normalizeWhitespace(text: string): string {
     .trim();
 }
 
-/**
- * Parses a multi-day .xlsx / .xls shooting schedule into structured text per sheet.
- */
 export async function extractExcelScheduleText(file: File): Promise<string> {
   const arrayBuffer = await file.arrayBuffer();
   const workbook = XLSX.read(arrayBuffer, { type: 'array' });
@@ -219,9 +324,6 @@ export async function extractExcelScheduleText(file: File): Promise<string> {
   return combined;
 }
 
-/**
- * Converts an image File to base64 (without data URI prefix) + mimeType.
- */
 export function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
