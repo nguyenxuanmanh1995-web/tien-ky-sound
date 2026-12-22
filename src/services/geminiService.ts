@@ -147,8 +147,8 @@ interface ParsedOffTracksAIResponse {
   }>;
 }
 
-// Cắt kịch bản thành từng cụm nhỏ theo thẻ [PĐ X] (mặc định 2 phân đoạn/lượt để rà thật kỹ)
-function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 2): string[] {
+// Cắt kịch bản thành từng cụm nhỏ theo thẻ [PĐ X] (mặc định 4 phân đoạn/lượt để có đủ ngữ cảnh)
+function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 4): string[] {
   const parts = scriptText.split(/(?=\[\s*P[DĐ]\s*\d+)/i).filter((p) => p.trim().length > 0);
   if (parts.length <= 1) {
     // Dự phòng nếu file không có thẻ [PĐ X] rõ ràng
@@ -166,7 +166,7 @@ function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 2): str
   return chunks;
 }
 
-// LƯỢT 2 CHUYÊN BIỆT: Quét chậm rãi từng cụm 2 phân đoạn để không sót & không lệch
+// LƯỢT 2 CHUYÊN BIỆT: Quét từng cụm 4 phân đoạn để không sót & đủ ngữ cảnh liên kết
 async function extractOffTracksWithGemini(
   apiKey: string,
   modelName: string,
@@ -174,7 +174,7 @@ async function extractOffTracksWithGemini(
   fileName: string,
   projectId: string
 ): Promise<OffTrackItem[]> {
-  const chunks = splitScriptIntoSceneChunks(truncatedText, 2);
+  const chunks = splitScriptIntoSceneChunks(truncatedText, 4);
   const allOffTracks: OffTrackItem[] = [];
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
@@ -312,73 +312,13 @@ ${truncatedText}
     return {
       id: `${projectId}_sc_${idx}`,
       sceneNumber: cleanNum,
-  heading: (s.heading || `Phân đoạn ${cleanNum}`).replace(/^\[\s*PĐ\s*\w+\s*\]\s*/i, ''),
-      locationType: s.locationType || 'NỘI',
-      timeOfDay: s.timeOfDay || 'NGÀY',
-      summary: s.summary || '',
-      characters: Array.isArray(s.characters) ? s.characters : [],
-      estimatedMics: mics,
-      micNotes: s.micNotes || '',
-      soundWarnings: Array.isArray(s.soundWarnings) ? s.soundWarnings : [],
-      hasHighMicCount: mics >= highMicThreshold,
-    };
-  });
-
-  const project: ScriptProject = {
-    id: projectId,
-    title: parsed.title || fileName.replace(/\.(docx?|txt)$/i, ''),
-    episodeName: parsed.episodeName || 'Tập hiện tại',
-    fileName,
-    summary: parsed.summary || '',
-    overallSoundNotes: Array.isArray(parsed.overallSoundNotes) ? parsed.overallSoundNotes : [],
-    scenes,
-    rawTextPreview: truncatedText.slice(0, 1500),
-    createdAt: Date.now(),
-  };
-
-  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 2 PĐ)
-  const offTracks = await extractOffTracksWithGemini(
-    apiKey,
-    modelName,
-    truncatedText,
-    fileName,
-    projectId
-  );
-
-  return { project, offTracks };
-}
-
-interface ParsedScheduleAIResponse {
-  days: Array<{
-    dateLabel: string;
-    dayTitle: string;
-    totalCastCount: number;
-    maxMicsNeeded: number;
-    alertMessage: string;
-    aiDailySummary: string;
-    entries: Array<{
-      sceneNumber: string;
-      timeSlot: string;
-      location: string;
-      cast: string[];
-      castCount: number;
-      estimatedMics: number;
-      notes: string;
-    }>;
-  }>;
-}
-
-function buildScriptContextForSchedule(scenes: Scene[]): string {
-  if (!scenes.length) return 'Chưa có dữ liệu kịch bản.';
-  return scenes
-    .map(
-      (s) =>
-        `PĐ ${s.sceneNumber} (${s.locationType} - ${s.timeOfDay}): ${s.summary} | Nhân vật: ${s.characters.join(
+      heading: (s.heading || `Phân đoạn ${cleanNum}`).replace(/^\[\s*PĐ\s*\w+\s*\]\s*/i, ''), locationType: s.locationType \vert{}\vert{} 'NỘI', timeOfDay: s.timeOfDay \vert{}\vert{} 'NGÀY', summary: s.summary \vert{}\vert{} '', characters: Array.isArray(s.characters) ? s.characters : [], estimatedMics: mics, micNotes: s.micNotes \vert{}\vert{} '', soundWarnings: Array.isArray(s.soundWarnings) ? s.soundWarnings : [], hasHighMicCount: mics >= highMicThreshold, }; });  const project: ScriptProject = { id: projectId, title: parsed.title \vert{}\vert{} fileName.replace(/\.(docx?\vert{}txt)$/i, ''), episodeName: parsed.episodeName \vert{}\vert{} 'Tập hiện tại', fileName, summary: parsed.summary \vert{}\vert{} '', overallSoundNotes: Array.isArray(parsed.overallSoundNotes) ? parsed.overallSoundNotes : [], scenes, rawTextPreview: truncatedText.slice(0, 1500), createdAt: Date.now(), };  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 4 PĐ) const offTracks = await extractOffTracksWithGemini( apiKey, modelName, truncatedText, fileName, projectId );  return { project, offTracks }; }  interface ParsedScheduleAIResponse { days: Array<{ dateLabel: string; dayTitle: string; totalCastCount: number; maxMicsNeeded: number; alertMessage: string; aiDailySummary: string; entries: Array<{ sceneNumber: string; timeSlot: string; location: string; cast: string[]; castCount: number; estimatedMics: number; notes: string; }>; }>; }  function buildScriptContextForSchedule(scenes: Scene[]): string { if (!scenes.length) return 'Chưa có dữ liệu kịch bản.'; return scenes .map( (s) => `PĐ ${s.sceneNumber} (${s.locationType} -${s.timeOfDay}): ${s.summary} \vert{} Nhân vật: ${s.characters.join(
           ', '
-        )} | Mic ước tính: ${s.estimatedMics} | Lưu ý: ${s.soundWarnings.join('; ')}`
+        )} | Mic ước tính: ${s.estimatedMics} \vert{} Lưu ý: ${s.soundWarnings.join('; ')}`
     )
     .join('\n');
 }
+
 export async function analyzeScheduleImageWithGemini(
   apiKey: string,
   modelName: string,
@@ -401,4 +341,60 @@ Hãy trích xuất chính xác:
   - castCount: Số lượng diễn viên
   - estimatedMics: Số mic cần dùng cho phân đoạn (ưu tiên đối chiếu kịch bản + số diễn viên trên lịch)
   - notes: Lưu ý âm thanh riêng cho phân đoạn (cảnh mưa, nước tạt, không áo, nhiều mic, đoạn off...)
-- Tổng số diễn viên xuất hiện trong ngày (totalCastCount
+- Tổng số diễn viên xuất hiện trong ngày (totalCastCount).
+- Số mic tối đa cần chuẩn bị trong ngày (maxMicsNeeded).
+- alertMessage: Cảnh báo nổi bật nếu ngày hôm đó có phân đoạn >= ${highMicThreshold} mic hoặc có cảnh mưa/nước nguy hiểm cho thiết bị.
+- aiDailySummary: Tóm tắt ngắn gọn lịch quay hôm nay cho kỹ thuật viên âm thanh (2-4 câu).
+
+KỊCH BẢN ĐỐI CHIẾU:
+${scriptContext}
+
+Trả về JSON theo schema:
+{
+  "days": [
+    {
+      "dateLabel": "21/12/2026",
+      "dayTitle": "Ngày quay 01",
+      "totalCastCount": 8,
+      "maxMicsNeeded": 5,
+      "alertMessage": "Cảnh báo: Phân đoạn cần nhiều mic hoặc có mưa/nước...",
+      "aiDailySummary": "Tóm tắt ngày quay...",
+      "entries": [ ... ]
+    }
+  ]
+}`;
+
+  const rawJson = await callGemini(
+    apiKey,
+    modelName,
+    [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }],
+    true
+  );
+
+  const parsed = JSON.parse(rawJson) as ParsedScheduleAIResponse;
+  return mapScheduleDays(parsed, project?.id || 'general', 'image', highMicThreshold);
+}
+
+export async function analyzeExcelScheduleWithGemini(
+  apiKey: string,
+  modelName: string,
+  excelText: string,
+  project: ScriptProject | null,
+  highMicThreshold: number
+): Promise<ScheduleDay[]> {
+  const scriptContext = project ? buildScriptContextForSchedule(project.scenes) : '';
+
+  const prompt = `Bạn là trợ lý âm thanh tiền kỳ phim truyền hình. Hãy đọc file LỊCH QUAY DÀI NGÀY (từ Excel) dưới đây, tách thành từng ngày quay riêng biệt và đối chiếu với kịch bản (nếu có).
+
+Với MỖI NGÀY QUAY, hãy trích xuất:
+- dateLabel, dayTitle
+- totalCastCount (tổng số diễn viên trong ngày)
+- maxMicsNeeded (số mic tối đa cần chuẩn bị cho phân đoạn đông nhất trong ngày)
+- alertMessage (cảnh báo nếu ngày đó đông diễn viên, cần >= ${highMicThreshold} mic, hoặc có cảnh mưa/nước/không mặc áo)
+- aiDailySummary (tóm tắt các phân đoạn quay trong ngày + lưu ý âm thanh chính)
+- entries: từng phân đoạn (sceneNumber - CHỈ ghi số/mã phân đoạn, KHÔNG ghi địa điểm; timeSlot; location; cast; castCount; estimatedMics; notes)
+
+KỊCH BẢN ĐỐI CHIẾU:
+${scriptContext}
+
+DỮ LIỆU EXCEL LỊCH QU
