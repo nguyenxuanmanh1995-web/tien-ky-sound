@@ -45,42 +45,58 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 }
 
 /**
- * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines that don't already have a scene number.
- * This prevents the AI from miscounting or skipping scenes.
+ * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines.
+ * Also normalizes already-numbered headings (like "1.1. RỪNG - NGÀY" or "PĐ 4") to have a [PĐ ...] tag
+ * so geminiService.ts always splits chunks cleanly at every scene boundary.
  */
 function autoNumberScenes(text: string): string {
   const lines = text.split('\n');
   let sceneCounter = 0;
 
-  // Check if a line is already tagged/numbered (e.g. "1.", "PĐ 2", "tập4pd5.a", "[PĐ 3]")
+  // Already has [PĐ X] tag
+  const hasBracketTagRegex = /^\[\s*p[dđ]\s*[^\]]+\]/i;
+
+  // Already numbered in script: "1.", "1.1.", "PĐ 2", "tập4pd5.a"
   const alreadyNumberedRegex =
-    /^(\[?\s*(?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*\d+|^\d{1,3}(?:\.\w+|\w)?\s*[\.\-\:\/])/i;
+    /^((?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)|(\d{1,3}(?:\.\d+)?[a-z]?)\s*[\.\-\:\/])/i;
 
   // Match typical Vietnamese TV drama scene headings
   const intExtRegex = /\b(n[oộ]i|ngo[aạ]i)\b/i;
-  const timeOfDayRegex = /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng)\b/i;
+  const timeOfDayRegex = /\b(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)\b/i;
   const specialSceneRegex =
     /^\s*\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
 
   // Ignore lines that are obviously dialogue/action descriptions or section markers
   const ignoreLineRegex =
-    /^(h[eế]t\s*t[aậ]p|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh)/i;
+    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|c[uụ]m\s*c[aả]nh|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
 
   const result = lines.map((line) => {
     const trimmed = line.trim();
     if (!trimmed) return line;
-    if (trimmed.length > 120) return line; // Scene headings are relatively short
+    if (trimmed.length > 120) return line;
+    if (hasBracketTagRegex.test(trimmed)) return line;
     if (ignoreLineRegex.test(trimmed)) return line;
 
-    // Detect if this line is a scene heading
+    // Tránh bắt nhầm câu thoại thường kết thúc bằng dấu hỏi/chấm than
+    if (/[\?\!]$/.test(trimmed)) return line;
+
     const isIntExtHeading =
       intExtRegex.test(trimmed) &&
-      (timeOfDayRegex.test(trimmed) || /\./.test(trimmed) || /\/\s*(?:n[oộ]i|ngo[aạ]i)/i.test(trimmed));
+      (timeOfDayRegex.test(trimmed) || /[\-\–\/]/.test(trimmed));
     const isSpecialHeading = specialSceneRegex.test(trimmed);
 
-    if (isIntExtHeading || isSpecialHeading) {
-      if (alreadyNumberedRegex.test(trimmed)) {
-        return line; // Keep original script scene number if it exists
+    // Dạng "1.1. Rừng / Một ngôi nhà vùng biên. Ngày."
+    const isNumberedWithTime =
+      /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(trimmed) && timeOfDayRegex.test(trimmed);
+
+    if (isIntExtHeading || isSpecialHeading || isNumberedWithTime) {
+      const numMatch = trimmed.match(alreadyNumberedRegex);
+      if (numMatch) {
+        const existingNum = numMatch[2] || numMatch[3];
+        if (existingNum) {
+          return `[PĐ ${existingNum}] ${trimmed}`;
+        }
+        return line;
       }
       sceneCounter += 1;
       return `[PĐ ${sceneCounter}] ${trimmed}`;
@@ -124,7 +140,6 @@ function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
     if (/^(Times New Roman|Calibri|Arial|Tahoma|Cambria|Normal|Heading|Microsoft|Root Entry|WordDocument)/i.test(trimmed)) {
       return false;
     }
-    // Must contain spaces or Vietnamese letters
     return /\s/.test(trimmed);
   });
 
