@@ -312,9 +312,70 @@ ${truncatedText}
     return {
       id: `${projectId}_sc_${idx}`,
       sceneNumber: cleanNum,
-      heading: (s.heading || `Phân đoạn ${cleanNum}`).replace(/^\[\s*PĐ\s*\w+\s*\]\s*/i, ''), locationType: s.locationType \vert{}\vert{} 'NỘI', timeOfDay: s.timeOfDay \vert{}\vert{} 'NGÀY', summary: s.summary \vert{}\vert{} '', characters: Array.isArray(s.characters) ? s.characters : [], estimatedMics: mics, micNotes: s.micNotes \vert{}\vert{} '', soundWarnings: Array.isArray(s.soundWarnings) ? s.soundWarnings : [], hasHighMicCount: mics >= highMicThreshold, }; });  const project: ScriptProject = { id: projectId, title: parsed.title \vert{}\vert{} fileName.replace(/\.(docx?\vert{}txt)$/i, ''), episodeName: parsed.episodeName \vert{}\vert{} 'Tập hiện tại', fileName, summary: parsed.summary \vert{}\vert{} '', overallSoundNotes: Array.isArray(parsed.overallSoundNotes) ? parsed.overallSoundNotes : [], scenes, rawTextPreview: truncatedText.slice(0, 1500), createdAt: Date.now(), };  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 4 PĐ) const offTracks = await extractOffTracksWithGemini( apiKey, modelName, truncatedText, fileName, projectId );  return { project, offTracks }; }  interface ParsedScheduleAIResponse { days: Array<{ dateLabel: string; dayTitle: string; totalCastCount: number; maxMicsNeeded: number; alertMessage: string; aiDailySummary: string; entries: Array<{ sceneNumber: string; timeSlot: string; location: string; cast: string[]; castCount: number; estimatedMics: number; notes: string; }>; }>; }  function buildScriptContextForSchedule(scenes: Scene[]): string { if (!scenes.length) return 'Chưa có dữ liệu kịch bản.'; return scenes .map( (s) => `PĐ ${s.sceneNumber} (${s.locationType} -${s.timeOfDay}): ${s.summary} \vert{} Nhân vật: ${s.characters.join(
+      heading: (s.heading || `Phân đoạn ${cleanNum}`).replace(/^\[\s*PĐ\s*\w+\s*\]\s*/i, ''),
+      locationType: s.locationType || 'NỘI',
+      timeOfDay: s.timeOfDay || 'NGÀY',
+      summary: s.summary || '',
+      characters: Array.isArray(s.characters) ? s.characters : [],
+      estimatedMics: mics,
+      micNotes: s.micNotes || '',
+      soundWarnings: Array.isArray(s.soundWarnings) ? s.soundWarnings : [],
+      hasHighMicCount: mics >= highMicThreshold,
+    };
+  });
+
+  const project: ScriptProject = {
+    id: projectId,
+    title: parsed.title || fileName.replace(/\.(docx?|txt)$/i, ''),
+    episodeName: parsed.episodeName || 'Tập hiện tại',
+    fileName,
+    summary: parsed.summary || '',
+    overallSoundNotes: Array.isArray(parsed.overallSoundNotes) ? parsed.overallSoundNotes : [],
+    scenes,
+    rawTextPreview: truncatedText.slice(0, 1500),
+    createdAt: Date.now(),
+  };
+
+  // Gọi LƯỢT 2 chuyên biệt chỉ để lọc OFF (chia cụm 4 PĐ)
+  const offTracks = await extractOffTracksWithGemini(
+    apiKey,
+    modelName,
+    truncatedText,
+    fileName,
+    projectId
+  );
+
+  return { project, offTracks };
+}
+
+interface ParsedScheduleAIResponse {
+  days: Array<{
+    dateLabel: string;
+    dayTitle: string;
+    totalCastCount: number;
+    maxMicsNeeded: number;
+    alertMessage: string;
+    aiDailySummary: string;
+    entries: Array<{
+      sceneNumber: string;
+      timeSlot: string;
+      location: string;
+      cast: string[];
+      castCount: number;
+      estimatedMics: number;
+      notes: string;
+    }>;
+  }>;
+}
+
+function buildScriptContextForSchedule(scenes: Scene[]): string {
+  if (!scenes.length) return 'Chưa có dữ liệu kịch bản.';
+  return scenes
+    .map(
+      (s) =>
+        `PĐ ${s.sceneNumber} (${s.locationType} - ${s.timeOfDay}): ${s.summary} | Nhân vật: ${s.characters.join(
           ', '
-        )} | Mic ước tính: ${s.estimatedMics} \vert{} Lưu ý: ${s.soundWarnings.join('; ')}`
+        )} | Mic ước tính: ${s.estimatedMics} | Lưu ý: ${s.soundWarnings.join('; ')}`
     )
     .join('\n');
 }
@@ -397,4 +458,69 @@ Với MỖI NGÀY QUAY, hãy trích xuất:
 KỊCH BẢN ĐỐI CHIẾU:
 ${scriptContext}
 
-DỮ LIỆU EXCEL LỊCH QU
+DỮ LIỆU EXCEL LỊCH QUAY:
+"""
+${excelText.slice(0, 200000)}
+"""
+
+Trả về JSON theo schema:
+{
+  "days": [
+    {
+      "dateLabel": "...",
+      "dayTitle": "...",
+      "totalCastCount": 0,
+      "maxMicsNeeded": 0,
+      "alertMessage": "...",
+      "aiDailySummary": "...",
+      "entries": []
+    }
+  ]
+}`;
+
+  const rawJson = await callGemini(apiKey, modelName, [{ text: prompt }], true);
+  const parsed = JSON.parse(rawJson) as ParsedScheduleAIResponse;
+  return mapScheduleDays(parsed, project?.id || 'general', 'excel', highMicThreshold);
+}
+
+function mapScheduleDays(
+  parsed: ParsedScheduleAIResponse,
+  projectId: string,
+  sourceType: 'image' | 'excel',
+  highMicThreshold: number
+): ScheduleDay[] {
+  return (parsed.days || []).map((d, idx) => {
+    const entries = (d.entries || []).map((e, eIdx) => {
+      const cast = Array.isArray(e.cast) ? e.cast : [];
+      const castCount = Number(e.castCount) || cast.length;
+      const estimatedMics = Number(e.estimatedMics) || Math.max(1, castCount);
+      return {
+        sceneNumber: cleanSceneNumber(e.sceneNumber, String(eIdx + 1)),
+        timeSlot: e.timeSlot || '',
+        location: e.location || '',
+        cast,
+        castCount,
+        estimatedMics,
+        notes: e.notes || '',
+      };
+    });
+
+    const computedMaxMics = entries.reduce((max, e) => Math.max(max, e.estimatedMics), 0);
+    const maxMicsNeeded = Math.max(Number(d.maxMicsNeeded) || 0, computedMaxMics);
+
+    return {
+      id: `sched_${Date.now()}_${idx}`,
+      projectId,
+      dateLabel: d.dateLabel || `Ngày ${idx + 1}`,
+      dayTitle: d.dayTitle || `Lịch quay ${idx + 1}`,
+      totalCastCount: Number(d.totalCastCount) || 0,
+      maxMicsNeeded,
+      highMicAlert: maxMicsNeeded >= highMicThreshold,
+      alertMessage: d.alertMessage || '',
+      aiDailySummary: d.aiDailySummary || '',
+      entries,
+      sourceType,
+      createdAt: Date.now(),
+    };
+  });
+}
