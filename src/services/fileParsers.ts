@@ -1,0 +1,163 @@
+import mammoth from 'mammoth';
+import * as XLSX from 'xlsx';
+
+/**
+ * Extracts readable text from .docx, .doc (best-effort binary extraction), or .txt files.
+ */
+export async function extractScriptText(file: File): Promise<{ text: string; warning?: string }> {
+  const name = file.name.toLowerCase();
+
+  if (name.endsWith('.txt') || name.endsWith('.md')) {
+    const text = await file.text();
+    return { text: normalizeWhitespace(text) };
+  }
+
+  if (name.endsWith('.docx')) {
+    const arrayBuffer = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer });
+    return { text: normalizeWhitespace(result.value) };
+  }
+
+  if (name.endsWith('.doc')) {
+    const arrayBuffer = await file.arrayBuffer();
+    // Check if it's actually a .docx zip renamed to .doc
+    const header = new Uint8Array(arrayBuffer.slice(0, 4));
+    if (header[0] === 0x50 && header[1] === 0x4b) {
+      const result = await mammoth.extractRawText({ arrayBuffer });
+      return { text: normalizeWhitespace(result.value) };
+    }
+
+    const extracted = extractTextFromLegacyDoc(arrayBuffer);
+    if (extracted.length < 80) {
+      throw new Error(
+        'Không đọc được nội dung file .doc cũ này (mã hóa nhị phân phức tạp). Vui lòng mở bằng Word/Google Docs và lưu lại thành .docx rồi tải lên nhé.'
+      );
+    }
+    return {
+      text: extracted,
+      warning:
+        'File .doc định dạng cũ đã được trích xuất văn bản. Nếu thấy thiếu chữ, bạn nên lưu sang .docx để đạt độ chính xác 100%.',
+    };
+  }
+
+  throw new Error('Định dạng kịch bản chưa hỗ trợ. Vui lòng chọn file .doc, .docx hoặc .txt.');
+}
+
+/**
+ * Best-effort extractor for legacy Word 97-2003 (.doc) binary files.
+ * Looks for UTF-16LE Vietnamese/Latin text runs and clean ASCII/CP1258 runs.
+ */
+function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunks: string[] = [];
+
+  // 1. Scan for UTF-16LE runs (Word stores Unicode Vietnamese as UTF-16LE)
+  let currentRun = '';
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const code = bytes[i] | (bytes[i + 1] << 8);
+    if (isValidTextCharCode(code)) {
+      currentRun += code === 0x000d ? '\n' : String.fromCharCode(code);
+    } else {
+      if (currentRun.trim().length >= 12) {
+        chunks.push(currentRun);
+      }
+      currentRun = '';
+    }
+  }
+  if (currentRun.trim().length >= 12) {
+    chunks.push(currentRun);
+  }
+
+  // Filter out Word metadata/font names
+  const filtered = chunks.filter((chunk) => {
+    const trimmed = chunk.trim();
+    if (trimmed.length < 10) return false;
+    if (/^(Times New Roman|Calibri|Arial|Tahoma|Cambria|Normal|Heading|Microsoft|Root Entry|WordDocument)/i.test(trimmed)) {
+      return false;
+    }
+    // Must contain spaces or Vietnamese letters
+    return /\s/.test(trimmed);
+  });
+
+  if (filtered.length > 0) {
+    return normalizeWhitespace(filtered.join('\n'));
+  }
+
+  // 2. Fallback: scan 1-byte ASCII/Latin runs
+  let asciiRun = '';
+  const asciiChunks: string[] = [];
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if ((b >= 32 && b <= 126) || b === 10 || b === 13 || b === 9) {
+      asciiRun += b === 13 ? '\n' : String.fromCharCode(b);
+    } else {
+      if (asciiRun.trim().length >= 20) {
+        asciiChunks.push(asciiRun);
+      }
+      asciiRun = '';
+    }
+  }
+  return normalizeWhitespace(asciiChunks.join('\n'));
+}
+
+function isValidTextCharCode(code: number): boolean {
+  if (code === 0x000a || code === 0x000d || code === 0x0009) return true;
+  if (code >= 0x0020 && code <= 0x007e) return true;
+  // Latin-1 Supplement & Latin Extended-A/B & Latin Extended Additional (Vietnamese)
+  if (code >= 0x00c0 && code <= 0x024f) return true;
+  if (code >= 0x1e00 && code <= 0x1eff) return true;
+  // Common punctuation (quotes, dashes, ellipsis)
+  if (code >= 0x2010 && code <= 0x2027) return true;
+  return false;
+}
+
+function normalizeWhitespace(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Parses a multi-day .xlsx / .xls shooting schedule into structured text per sheet.
+ */
+export async function extractExcelScheduleText(file: File): Promise<string> {
+  const arrayBuffer = await file.arrayBuffer();
+  const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+  const sections: string[] = [];
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
+    if (csv.trim()) {
+      sections.push(`=== SHEET: ${sheetName} ===\n${csv}`);
+    }
+  }
+
+  const combined = sections.join('\n\n');
+  if (!combined.trim()) {
+    throw new Error('File Excel không có dữ liệu.');
+  }
+  return combined;
+}
+
+/**
+ * Converts an image File to base64 (without data URI prefix) + mimeType.
+ */
+export function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      const [header, base64] = dataUrl.split(',');
+      const mimeMatch = header.match(/data:(.*?);/);
+      resolve({
+        base64,
+        mimeType: mimeMatch ? mimeMatch[1] : file.type || 'image/jpeg',
+      });
+    };
+    reader.onerror = () => reject(new Error('Không thể đọc file ảnh.'));
+    reader.readAsDataURL(file);
+  });
+}

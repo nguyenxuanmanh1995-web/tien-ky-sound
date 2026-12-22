@@ -1,0 +1,8 @@
+{
+	"appId": "vn.tienky.sound",
+	"appName": "Tiền Kỳ Sound",
+	"webDir": "dist",
+	"android": {
+		"allowMixedContent": true
+	}
+}
