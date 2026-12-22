@@ -92,10 +92,10 @@ async function callGemini(
     }
 
     if (
-      attempt < 2 &&
+      attempt < 4 &&
       (res.status === 503 || res.status === 429 || /high demand|overloaded|try again later/i.test(errMsg))
     ) {
-      await sleep(4500 * (attempt + 1));
+      await sleep(8000 * (attempt + 1));
       return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
     }
 
@@ -274,7 +274,7 @@ Hãy đọc toàn bộ kịch bản dưới đây (các dòng bối cảnh đã 
   - summary: Tóm tắt ngắn gọn nội dung cảnh (1-2 câu).
   - characters: Danh sách tên các nhân vật CÓ THOẠI trong cảnh.
   - estimatedMics: Số lượng mic tối thiểu cần dùng (đếm đúng số nhân vật có thoại trong cảnh, tối thiểu 1 nếu có thoại).
-- micNotes: Gợi ý bố trí mic (VD: "Cần 6 mic cài + 1 boom", "Vượt ngưỡng ${highMicThreshold} mic của đoàn!").
+  - micNotes: Gợi ý bố trí mic (VD: "Cần 6 mic cài + 1 boom", "Vượt ngưỡng ${highMicThreshold} mic của đoàn!").
   - soundWarnings: Mảng các cảnh báo âm thanh tiền kỳ cụ thể:
     - Nếu là cảnh MƯA nhưng KHÔNG có thoại trực tiếp: ghi rõ "Cảnh MƯA đơn thuần (không có thoại trực tiếp — lưu ý bọc chống nước cho boom/thiết bị nếu thu tiếng môi trường)."
     - Nếu là cảnh MƯA và diễn viên CÓ thoại trực tiếp: ghi rõ "Cảnh MƯA có thoại trực tiếp (nguy cơ ướt mic cài / tiếng mưa át thoại)."
