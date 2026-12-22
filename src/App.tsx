@@ -55,6 +55,16 @@ export function App() {
     }));
   };
 
+  const handleUpdateProject = (
+    id: string,
+    updates: Partial<Pick<ScriptProject, 'title' | 'episodeName'>>
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => (p.id === id ? { ...p, ...updates } : p)),
+    }));
+  };
+
   const handleDeleteProject = (id: string) => {
     setState((prev) => {
       const nextProjects = prev.projects.filter((p) => p.id !== id);
@@ -180,6 +190,7 @@ export function App() {
             settings={state.settings}
             onSelectProject={(id) => setState((prev) => ({ ...prev, activeProjectId: id }))}
             onAddProject={handleAddProject}
+            onUpdateProject={handleUpdateProject}
             onDeleteProject={handleDeleteProject}
             onOpenSettings={() => setActiveTab('settings')}
           />
